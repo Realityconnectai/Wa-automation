@@ -142,6 +142,38 @@ body {
     height: 18px;
 }
 
+/* ── RealityConnect.ai Official Emblem ── */
+.rc-admin-brand {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+}
+.rc-emblem-badge {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: #FFFFFF;
+    border-radius: 10px;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.12);
+    width: 36px;
+    height: 36px;
+    flex-shrink: 0;
+    box-sizing: border-box;
+    padding: 3px;
+}
+.rc-emblem-img {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    display: block;
+}
+.rc-emblem-badge-admin {
+    width: 36px;
+    height: 36px;
+    border-radius: 9px;
+    padding: 3px;
+}
+
 .admin-badge {
     background: rgba(217, 180, 91, 0.2);
     border: 1px solid rgba(217, 180, 91, 0.45);

@@ -133,6 +133,114 @@ img, svg { display: block; }
     color: #fff; box-shadow: 0 6px 16px rgba(20,120,76,.4);
 }
 .brand-mark .icon { width: 20px; height: 20px; }
+
+/* ── RealityConnect.ai Official Emblem ── */
+.rc-emblem-badge {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: #FFFFFF;
+    border-radius: 10px;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.14);
+    width: 38px;
+    height: 38px;
+    flex-shrink: 0;
+    box-sizing: border-box;
+    padding: 3px;
+}
+.rc-emblem-img {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    display: block;
+}
+.landing-nav .brand {
+    display: inline-flex;
+    align-items: center;
+    gap: 12px;
+    text-decoration: none;
+}
+.landing-nav .brand-text {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: flex-start;
+    text-align: left;
+}
+.landing-nav .brand-title {
+    display: block;
+    font-size: 19px;
+    font-weight: 800;
+    color: #FFFFFF;
+    letter-spacing: -0.01em;
+    line-height: 1.15;
+    margin: 0;
+    padding: 0;
+}
+.landing-nav .brand-tagline {
+    display: block;
+    font-size: 9.5px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: rgba(220, 252, 231, 0.85);
+    margin-top: 3px;
+    white-space: nowrap;
+    line-height: 1;
+    padding: 0;
+}
+.landing-nav .rc-emblem-badge {
+    width: 48px;
+    height: 48px;
+    border-radius: 10px;
+    padding: 3px;
+}
+.landing-nav .rc-emblem-img {
+    width: 42px;
+    height: 42px;
+}
+@media (max-width: 600px) {
+    .landing-nav .brand {
+        gap: 9px;
+    }
+    .landing-nav .brand-title {
+        font-size: 16px;
+    }
+    .landing-nav .brand-tagline {
+        font-size: 8px;
+        letter-spacing: 0.06em;
+        margin-top: 2px;
+    }
+    .landing-nav .rc-emblem-badge {
+        width: 40px;
+        height: 40px;
+        border-radius: 8px;
+        padding: 2px;
+    }
+    .landing-nav .rc-emblem-img {
+        width: 36px;
+        height: 36px;
+    }
+}
+.rc-emblem-badge-lg {
+    width: 52px;
+    height: 52px;
+    border-radius: 14px;
+    padding: 5px;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.12);
+}
+.rc-emblem-badge-footer {
+    width: 38px;
+    height: 38px;
+    border-radius: 10px;
+    padding: 3px;
+}
+.auth-brand-emblem-wrap {
+    margin-bottom: 24px;
+}
+.auth-card-emblem-wrap {
+    margin-bottom: 28px;
+}
 .nav-links { display: flex; align-items: center; gap: 30px; }
 .nav-links a:not(.btn) { color: var(--text-on-dark-muted); font-weight: 600; font-size: .92rem; transition: color .15s ease; }
 .nav-links a:not(.btn):hover { color: #fff; }
