@@ -3,17 +3,17 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>RealityConnect.ai — AI WhatsApp Automation, CRM &amp; Lead Intelligence</title>
-<meta name="description" content="Turn WhatsApp into your sales engine — AI auto-replies, lead scoring, a built-in CRM pipeline, and a business catalog your AI can sell from.">
+<title>RealityConnect.ai — AI WhatsApp CRM for Real Estate Builders &amp; Brokers</title>
+<meta name="description" content="Turn WhatsApp inquiries into real estate sales — qualify property buyers, share instant brochures, automate follow-ups, schedule site visits, and manage your entire sales pipeline.">
 <meta name="theme-color" content="#0A3325">
-<link rel="stylesheet" href="css/landing.css?v=2.1">
+<link rel="stylesheet" href="css/landing.css?v=3.1">
 </head>
 <body>
 
 <!-- ═══ Nav ═══ -->
 <nav class="landing-nav" id="landingNav">
     <div class="container">
-        <div class="brand">
+        <a href="/" class="brand" aria-label="RealityConnect.ai Home">
             <span class="rc-emblem-badge">
                 <img src="img/realityconnect-logo.png" alt="RealityConnect.ai logo" class="rc-emblem-img">
             </span>
@@ -21,15 +21,23 @@
                 <div class="brand-title">RealityConnect.ai</div>
                 <div class="brand-tagline">REAL ESTATE WHATSAPP AUTOMATION</div>
             </div>
-        </div>
-        <div class="nav-links">
-            <a href="#features">Features</a>
-            <a href="#how-it-works">How it works</a>
-            <a href="#crm-preview">CRM &amp; Analytics</a>
-        </div>
-        <div class="nav-cta">
-            <a href="/login" class="btn btn-ghost">Log In</a>
-            <a href="/signup" class="btn btn-primary">Get Started Free</a>
+        </a>
+        <button type="button" class="nav-toggle" id="navToggle" aria-label="Open menu" aria-expanded="false" aria-controls="navMenu">
+            <span class="nav-toggle-bar"></span>
+            <span class="nav-toggle-bar"></span>
+            <span class="nav-toggle-bar"></span>
+        </button>
+        <div class="nav-menu" id="navMenu">
+            <div class="nav-links">
+                <a href="#features">Features</a>
+                <a href="#how-it-works">How It Works</a>
+                <a href="#pricing">Pricing</a>
+                <a href="#trust">Trust &amp; Security</a>
+            </div>
+            <div class="nav-cta">
+                <a href="/login" class="btn btn-ghost">Log In</a>
+                <a href="https://wa.me/919835219550?text=Hi%2C%20I%20would%20like%20to%20book%20a%20demo%20for%20RealityConnect.ai" target="_blank" rel="noopener noreferrer" class="btn btn-primary">Book a Demo</a>
+            </div>
         </div>
     </div>
 </nav>
@@ -39,32 +47,36 @@
     <canvas class="hero-canvas" id="heroCanvas" aria-hidden="true"></canvas>
     <div class="container">
         <div class="hero-copy">
-            <span class="hero-eyebrow"><span data-icon="sparkles" aria-hidden="true"></span> AI-Powered WhatsApp Business Suite</span>
-            <h1>Turn every WhatsApp chat into a <span class="accent">closed deal</span>, automatically.</h1>
-            <p class="lead">Your AI answers instantly on your real WhatsApp number, scores every lead by buying intent, and moves them through a built-in sales pipeline — while you sleep.</p>
+            <span class="hero-eyebrow"><span data-icon="sparkles" aria-hidden="true"></span> India's AI-Powered WhatsApp CRM for Real Estate</span>
+            <h1>Turn WhatsApp Inquiries Into <span class="accent">Real Estate Sales</span> — Automatically.</h1>
+            <p class="lead">Qualify property buyers, share instant brochures, automate follow-ups, schedule site visits, and manage your entire real estate sales pipeline — all through WhatsApp.</p>
             <div class="hero-cta">
-                <a href="/signup" class="btn btn-primary btn-lg"><span data-icon="rocket" aria-hidden="true"></span> Start Free — Own Your WhatsApp</a>
-                <a href="/login" class="btn btn-ghost btn-lg"><span data-icon="arrow-right" aria-hidden="true"></span> Log In</a>
+                <a href="https://wa.me/919835219550?text=Hi%2C%20I%20would%20like%20to%20book%20a%20free%20demo%20for%20RealityConnect.ai" target="_blank" rel="noopener noreferrer" class="btn btn-primary btn-lg"><span data-icon="rocket" aria-hidden="true"></span> Book a Free Demo</a>
+                <a href="#features" class="btn btn-ghost btn-lg"><span data-icon="arrow-right" aria-hidden="true"></span> Explore Features</a>
             </div>
             <div class="hero-points">
-                <span class="hero-point"><span data-icon="check-circle" aria-hidden="true"></span> Your own WhatsApp login</span>
-                <span class="hero-point"><span data-icon="check-circle" aria-hidden="true"></span> AI lead scoring &amp; CRM</span>
-                <span class="hero-point"><span data-icon="check-circle" aria-hidden="true"></span> No credit card required</span>
+                <span class="hero-point"><span data-icon="check-circle" aria-hidden="true"></span> No Meta Business Verification</span>
+                <span class="hero-point"><span data-icon="check-circle" aria-hidden="true"></span> Automated Site Visits</span>
+                <span class="hero-point"><span data-icon="check-circle" aria-hidden="true"></span> Instant Brochure Delivery</span>
             </div>
         </div>
 
         <div class="hero-scene" id="heroScene">
             <div class="float-card fc-1" id="fc1">
                 <span class="fc-icon"><span data-icon="flame" aria-hidden="true"></span></span>
-                <span>Hot Lead Detected<small>Ravi Sharma · 88/100</small></span>
+                <span>Hot Buyer<small>₹1.5 Cr Budget · Palm Heights</small></span>
             </div>
             <div class="float-card fc-2" id="fc2">
-                <span class="fc-icon"><span data-icon="trophy" aria-hidden="true"></span></span>
-                <span>Deal Won<small>₹15,000 · Website Package</small></span>
+                <span class="fc-icon"><span data-icon="calendar-clock" aria-hidden="true"></span></span>
+                <span>Site Visit Confirmed<small>Sunday 11:30 AM · Morabadi</small></span>
             </div>
             <div class="float-card fc-3" id="fc3">
-                <span class="fc-icon"><span data-icon="brain" aria-hidden="true"></span></span>
-                <span>AI Replied Instantly<small>1.8s response time</small></span>
+                <span class="fc-icon"><span data-icon="file-text" aria-hidden="true"></span></span>
+                <span>Brochure Delivered<small>PDF 8.4 MB · 1.4s Response</small></span>
+            </div>
+            <div class="float-card fc-4" id="fc4">
+                <span class="fc-icon"><span data-icon="building-2" aria-hidden="true"></span></span>
+                <span>3BHK Inquiry<small>Qualified Lead · High Intent</small></span>
             </div>
 
             <div class="phone-mock" id="phoneMock">
@@ -72,8 +84,8 @@
                     <div class="phone-topbar">
                         <span class="avatar">RS</span>
                         <span>
-                            <span class="who">Ravi Sharma</span><br>
-                            <span class="status">online</span>
+                            <span class="who">Rahul Sharma</span><br>
+                            <span class="status">Looking for 3BHK in Ranchi</span>
                         </span>
                     </div>
                     <div class="phone-chat" id="phoneChat"></div>
@@ -85,101 +97,402 @@
     <div class="hero-scroll-cue"><span data-icon="chevron-down" aria-hidden="true"></span> Scroll to explore</div>
 </header>
 
-<!-- ═══ Features ═══ -->
+<!-- ═══ Real Estate CRM Dashboard Preview ═══ -->
+<section class="section section-tint" id="crm-preview">
+    <div class="container">
+        <div class="section-head reveal">
+            <span class="section-eyebrow">Real Estate Sales Intelligence</span>
+            <h2>A Property CRM That Fills Itself In</h2>
+            <p>Every WhatsApp conversation automatically extracts buyer budget, BHK preference, timeline, and site visit intent.</p>
+        </div>
+
+        <div class="preview-panel reveal">
+            <div class="preview-stat">
+                <div class="num">1,248</div>
+                <div class="lbl">Total Property Leads</div>
+            </div>
+            <div class="preview-stat">
+                <div class="num">386</div>
+                <div class="lbl">Qualified Buyers</div>
+            </div>
+            <div class="preview-stat">
+                <div class="num">84</div>
+                <div class="lbl">Site Visits Scheduled</div>
+            </div>
+            <div class="preview-stat">
+                <div class="num">27</div>
+                <div class="lbl">Deals Closed</div>
+            </div>
+        </div>
+
+        <!-- Real Estate Pipeline Flow -->
+        <div class="pipeline-container reveal">
+            <div class="pipeline-header">
+                <span class="pipeline-title"><span data-icon="trending-up" aria-hidden="true"></span> Real Estate Sales Pipeline</span>
+                <span class="pipeline-badge">Automated Stage Progression</span>
+            </div>
+            <div class="pipeline-stages">
+                <div class="p-stage active">
+                    <span class="p-step">1</span>
+                    <span class="p-name">New Lead</span>
+                    <small>Inbound Chat</small>
+                </div>
+                <div class="p-stage-arrow"><span data-icon="chevron-right" aria-hidden="true"></span></div>
+                <div class="p-stage active">
+                    <span class="p-step">2</span>
+                    <span class="p-name">Qualified</span>
+                    <small>Budget &amp; BHK Checked</small>
+                </div>
+                <div class="p-stage-arrow"><span data-icon="chevron-right" aria-hidden="true"></span></div>
+                <div class="p-stage active">
+                    <span class="p-step">3</span>
+                    <span class="p-name">Property Shared</span>
+                    <small>Brochure Sent</small>
+                </div>
+                <div class="p-stage-arrow"><span data-icon="chevron-right" aria-hidden="true"></span></div>
+                <div class="p-stage active">
+                    <span class="p-step">4</span>
+                    <span class="p-name">Site Visit</span>
+                    <small>Slot Booked</small>
+                </div>
+                <div class="p-stage-arrow"><span data-icon="chevron-right" aria-hidden="true"></span></div>
+                <div class="p-stage">
+                    <span class="p-step">5</span>
+                    <span class="p-name">Negotiation</span>
+                    <small>Commercial Discussion</small>
+                </div>
+                <div class="p-stage-arrow"><span data-icon="chevron-right" aria-hidden="true"></span></div>
+                <div class="p-stage won">
+                    <span class="p-step">6</span>
+                    <span class="p-name">Won</span>
+                    <small>Booking Completed</small>
+                </div>
+            </div>
+        </div>
+
+        <!-- Sample Activity Stream -->
+        <div class="activity-feed-grid reveal">
+            <div class="activity-card">
+                <div class="act-icon act-lead"><span data-icon="user-check" aria-hidden="true"></span></div>
+                <div class="act-body">
+                    <div class="act-title">New Lead Qualified — 3BHK Inquiry</div>
+                    <div class="act-meta">Rahul Sharma · Budget: ₹70–90L · Ranchi · Intent: 92/100</div>
+                </div>
+                <span class="act-time">2m ago</span>
+            </div>
+            <div class="activity-card">
+                <div class="act-icon act-visit"><span data-icon="calendar-clock" aria-hidden="true"></span></div>
+                <div class="act-body">
+                    <div class="act-title">Site Visit Booked — Palm Heights</div>
+                    <div class="act-meta">Confirmed for Sunday 11:30 AM · Location: Morabadi, Ranchi</div>
+                </div>
+                <span class="act-time">14m ago</span>
+            </div>
+            <div class="activity-card">
+                <div class="act-icon act-brochure"><span data-icon="file-text" aria-hidden="true"></span></div>
+                <div class="act-body">
+                    <div class="act-title">Brochure Sent — Premium 3BHK Towers</div>
+                    <div class="act-meta">Delivered to +91 98765 XXXXX · Auto-Drop Engine · 1.4s</div>
+                </div>
+                <span class="act-time">45m ago</span>
+            </div>
+            <div class="activity-card">
+                <div class="act-icon act-won"><span data-icon="handshake" aria-hidden="true"></span></div>
+                <div class="act-body">
+                    <div class="act-title">Deal Won — 2BHK Luxury Apartment</div>
+                    <div class="act-meta">Tower B, Unit 402 · ₹68 Lakhs · Green Valley Project</div>
+                </div>
+                <span class="act-time">2h ago</span>
+            </div>
+        </div>
+    </div>
+</section>
+
+<!-- ═══ No Meta Verification USP Banner ═══ -->
+<section class="section section-usp" id="usp-meta">
+    <div class="container">
+        <div class="usp-card reveal">
+            <div class="usp-copy">
+                <span class="usp-badge"><span data-icon="shield-check" aria-hidden="true"></span> Zero Friction Onboarding</span>
+                <h2>No Meta Business Verification Required.</h2>
+                <p>Connect your WhatsApp account in minutes by simply scanning a QR code. No complicated Meta Business verification process, no developer consoles, and no lengthy Cloud API delays.</p>
+                <div class="usp-features">
+                    <div class="usp-item">
+                        <span class="usp-check"><span data-icon="check" aria-hidden="true"></span></span>
+                        <span><strong>Scan QR and connect</strong> in seconds using your mobile device</span>
+                    </div>
+                    <div class="usp-item">
+                        <span class="usp-check"><span data-icon="check" aria-hidden="true"></span></span>
+                        <span><strong>Works with regular or WhatsApp Business</strong> accounts</span>
+                    </div>
+                    <div class="usp-item">
+                        <span class="usp-check"><span data-icon="check" aria-hidden="true"></span></span>
+                        <span><strong>No Green Tick dependency</strong> — start qualifying leads immediately</span>
+                    </div>
+                    <div class="usp-item">
+                        <span class="usp-check"><span data-icon="check" aria-hidden="true"></span></span>
+                        <span><strong>Full data privacy</strong> — your number, your chats, completely isolated</span>
+                    </div>
+                </div>
+                <div class="usp-cta">
+                    <a href="https://wa.me/919835219550?text=Hi%2C%20I%20would%20like%20to%20connect%20my%20WhatsApp%20to%20RealityConnect.ai" target="_blank" rel="noopener noreferrer" class="btn btn-primary btn-lg"><span data-icon="smartphone" aria-hidden="true"></span> Connect Your WhatsApp</a>
+                </div>
+            </div>
+            <div class="usp-visual">
+                <div class="qr-mockup-card">
+                    <div class="qr-badge">Instant QR Pairing</div>
+                    <div class="qr-box">
+                        <div class="qr-scan-line"></div>
+                        <img src="img/realityconnect-logo.png" alt="QR Connect Code" class="qr-img">
+                    </div>
+                    <div class="qr-note">Open WhatsApp &gt; Linked Devices &gt; Scan QR</div>
+                </div>
+            </div>
+        </div>
+    </div>
+</section>
+
+<!-- ═══ Core Real Estate Features ═══ -->
 <section class="section" id="features">
     <div class="container">
         <div class="section-head reveal">
-            <span class="section-eyebrow">Everything included</span>
-            <h2>One platform, your whole WhatsApp business</h2>
-            <p>From the first reply to the closed deal — no plugins, no spreadsheets, no missed follow-ups.</p>
+            <span class="section-eyebrow">Purpose-Built Real Estate Technology</span>
+            <h2>Everything Builders &amp; Brokers Need to Scale</h2>
+            <p>From initial WhatsApp inquiry to signed booking — eliminate manual follow-ups and close deals faster.</p>
         </div>
-        <div class="feature-grid">
-            <div class="feature-card reveal">
-                <span class="feature-icon a"><span data-icon="brain" aria-hidden="true"></span></span>
-                <h3>AI Auto-Replies</h3>
-                <p>Gemini-powered AI chats naturally on your behalf, knows your catalog and pricing, and never leaves a customer waiting.</p>
+
+        <div class="re-features-grid">
+            <!-- Feature 1: Automated Site Visit Scheduling -->
+            <div class="re-feature-card reveal">
+                <div class="re-feature-header">
+                    <span class="re-feature-icon feat-visit"><span data-icon="calendar-clock" aria-hidden="true"></span></span>
+                    <span class="re-feature-tag">24/7 Site Visits</span>
+                </div>
+                <h3>Turn Property Inquiries Into Confirmed Site Visits.</h3>
+                <p>Let your AI assistant qualify buyers, check available appointment slots, and coordinate property visits automatically without back-and-forth phone calls.</p>
+                <ul class="re-feature-bullets">
+                    <li><span data-icon="check" aria-hidden="true"></span> Automated real-time slot availability checking</li>
+                    <li><span data-icon="check" aria-hidden="true"></span> Two-way Google Calendar synchronization</li>
+                    <li><span data-icon="check" aria-hidden="true"></span> Instant WhatsApp booking confirmations with Google Maps link</li>
+                    <li><span data-icon="check" aria-hidden="true"></span> Automated T-24h and T-2h visit reminders that cut no-shows</li>
+                </ul>
+                <div class="re-card-preview-box">
+                    <div class="re-preview-badge">Site Visit Confirmed</div>
+                    <div class="re-preview-text">"Sunday at 11:30 AM confirmed with Amit Kumar for Palm Heights, Sector 65."</div>
+                </div>
             </div>
-            <div class="feature-card reveal">
-                <span class="feature-icon b"><span data-icon="target" aria-hidden="true"></span></span>
-                <h3>AI Lead Analysis</h3>
-                <p>Every conversation is summarized and scored — interest level, priority, sentiment, and the exact next action to take.</p>
+
+            <!-- Feature 2: Instant Brochure & Floor Plan Delivery -->
+            <div class="re-feature-card reveal">
+                <div class="re-feature-header">
+                    <span class="re-feature-icon feat-brochure"><span data-icon="file-text" aria-hidden="true"></span></span>
+                    <span class="re-feature-tag">Instant Delivery</span>
+                </div>
+                <h3>Every Property Detail, Delivered Instantly.</h3>
+                <p>Share property brochures, high-res floor plans, project images, and virtual tour links directly through WhatsApp the moment a buyer asks.</p>
+                <ul class="re-feature-bullets">
+                    <li><span data-icon="check" aria-hidden="true"></span> Automated brochure dispatch upon keyword or buying intent</li>
+                    <li><span data-icon="check" aria-hidden="true"></span> PDF brochures, floor plans, walkthroughs, and price sheets</li>
+                    <li><span data-icon="check" aria-hidden="true"></span> Anti-spam deduplication prevents sending duplicates to the same lead</li>
+                    <li><span data-icon="check" aria-hidden="true"></span> Real estate project media asset library</li>
+                </ul>
+                <div class="re-card-preview-box">
+                    <div class="brochure-preview-row">
+                        <span class="pdf-icon"><span data-icon="file-text" aria-hidden="true"></span></span>
+                        <div class="pdf-info">
+                            <span class="pdf-name">Palm_Heights_Luxury_Villas.pdf</span>
+                            <span class="pdf-size">8.4 MB · High-Res Floor Plans Included</span>
+                        </div>
+                    </div>
+                </div>
             </div>
-            <div class="feature-card reveal">
-                <span class="feature-icon c"><span data-icon="trending-up" aria-hidden="true"></span></span>
-                <h3>Built-in CRM Pipeline</h3>
-                <p>Deals move automatically through New → Qualified → Won as your AI reads the conversation — plus pie charts and trend lines.</p>
+
+            <!-- Feature 3: Centralized Property Lead Management -->
+            <div class="re-feature-card reveal">
+                <div class="re-feature-header">
+                    <span class="re-feature-icon feat-crm"><span data-icon="target" aria-hidden="true"></span></span>
+                    <span class="re-feature-tag">Multi-Agent CRM</span>
+                </div>
+                <h3>Every Property Lead. One Centralized CRM.</h3>
+                <p>Manage property inquiries, sales team conversations, and deal pipelines from one unified real estate dashboard.</p>
+                <ul class="re-feature-bullets">
+                    <li><span data-icon="check" aria-hidden="true"></span> Multi-agent round-robin lead assignment with workload balancing</li>
+                    <li><span data-icon="check" aria-hidden="true"></span> Response SLA deadlines &amp; automated manager escalation</li>
+                    <li><span data-icon="check" aria-hidden="true"></span> Real estate qualification: Budget Min/Max, BHK, Locality, Timeline</li>
+                    <li><span data-icon="check" aria-hidden="true"></span> Field agent phone number masking to prevent lead theft</li>
+                </ul>
+                <div class="portal-import-callout">
+                    <span class="portal-badge">Lead Imports</span>
+                    <span>Bring leads from Facebook Ads, 99acres, and Magicbricks into your CRM using supported CSV imports (Direct Portal Integrations Coming Soon).</span>
+                </div>
             </div>
-            <div class="feature-card reveal">
-                <span class="feature-icon d"><span data-icon="store" aria-hidden="true"></span></span>
-                <h3>Business &amp; Product Catalog</h3>
-                <p>Add your products, services, and offers once — your AI quotes prices and pitches accurately, every time.</p>
-            </div>
-            <div class="feature-card reveal">
-                <span class="feature-icon a"><span data-icon="bot" aria-hidden="true"></span></span>
-                <h3>Keyword Chatbot Rules</h3>
-                <p>Set exact-match, contains, or regex rules for instant, predictable replies alongside your AI persona.</p>
-            </div>
-            <div class="feature-card reveal">
-                <span class="feature-icon b"><span data-icon="shield-check" aria-hidden="true"></span></span>
-                <h3>Your Own WhatsApp Login</h3>
-                <p>Every account connects its own WhatsApp number by QR code. Your number, your data, fully isolated from every other account.</p>
+
+            <!-- Feature 4: Multilingual AI -->
+            <div class="re-feature-card reveal">
+                <div class="re-feature-header">
+                    <span class="re-feature-icon feat-ai"><span data-icon="bot" aria-hidden="true"></span></span>
+                    <span class="re-feature-tag">Hindi &amp; Hinglish</span>
+                </div>
+                <h3>Your AI Speaks Your Customer's Language.</h3>
+                <p>Engage property buyers naturally in English, Hindi, and Hinglish. Your AI understands local real estate vocabulary and qualifies intent with human warmth.</p>
+                <ul class="re-feature-bullets">
+                    <li><span data-icon="check" aria-hidden="true"></span> Seamless conversations in Hindi, English, and conversational Hinglish</li>
+                    <li><span data-icon="check" aria-hidden="true"></span> Automatic recognition of budget terms (Lakhs, Crores, BHK)</li>
+                    <li><span data-icon="check" aria-hidden="true"></span> Human agent takeover: pause AI instantly with one click</li>
+                    <li><span data-icon="check" aria-hidden="true"></span> Never sounds like a generic robotic script</li>
+                </ul>
+                <div class="re-card-preview-box">
+                    <div class="hinglish-dialogue">
+                        <div class="h-bubble in">"Mujhe Ranchi mein 3BHK chahiye budget 80 Lakhs tak."</div>
+                        <div class="h-bubble out">"Namaste! Bilkul. Palm Heights mein 3BHK units available hain. Kya main aapko brochure send karoon?"</div>
+                    </div>
+                </div>
             </div>
         </div>
     </div>
 </section>
 
-<!-- ═══ How it works ═══ -->
+<!-- ═══ How It Works Section ═══ -->
 <section class="section section-tint" id="how-it-works">
     <div class="container">
         <div class="section-head reveal">
-            <span class="section-eyebrow">Getting started</span>
-            <h2>Live on WhatsApp in three steps</h2>
-            <p>No developers, no complicated setup — most accounts are fully running in under ten minutes.</p>
+            <span class="section-eyebrow">Simple 4-Step Process</span>
+            <h2>How RealityConnect.ai Powers Your Property Sales</h2>
+            <p>From initial connection to closed bookings — set up your real estate automation in minutes.</p>
         </div>
-        <div class="steps">
-            <div class="step reveal">
-                <div class="step-num">1</div>
-                <h3>Create your free account</h3>
-                <p>Sign up with your email, tell us your business name — you're straight into your own private dashboard.</p>
+        <div class="re-steps-grid">
+            <div class="re-step-card reveal">
+                <div class="re-step-num">01</div>
+                <h3>Scan &amp; Connect</h3>
+                <p>Scan the secure QR code with your WhatsApp or WhatsApp Business mobile app. No Meta verification or Cloud API approval required.</p>
             </div>
-            <div class="step reveal">
-                <div class="step-num">2</div>
-                <h3>Scan the QR with WhatsApp</h3>
-                <p>Connect your own WhatsApp number in seconds, exactly like WhatsApp Web. Nothing shared with any other account.</p>
+            <div class="re-step-card reveal">
+                <div class="re-step-num">02</div>
+                <h3>Capture Property Leads</h3>
+                <p>Inbound buyer inquiries and imported campaign leads flow straight into your centralized CRM with zero manual data entry.</p>
             </div>
-            <div class="step reveal">
-                <div class="step-num">3</div>
-                <h3>Add your business &amp; go live</h3>
-                <p>Drop in your products and a short description — your AI takes it from there, replying and qualifying leads for you.</p>
+            <div class="re-step-card reveal">
+                <div class="re-step-num">03</div>
+                <h3>Qualify &amp; Share</h3>
+                <p>Your AI assistant qualifies buyer budget, BHK preferences, and timeline, then shares brochures, floor plans, and pricing instantly.</p>
+            </div>
+            <div class="re-step-card reveal">
+                <div class="re-step-num">04</div>
+                <h3>Schedule &amp; Close</h3>
+                <p>Coordinate site visits automatically, sync with Google Calendar, send automated reminder alerts, and guide buyers to deal closing.</p>
             </div>
         </div>
     </div>
 </section>
 
-<!-- ═══ CRM preview ═══ -->
-<section class="section" id="crm-preview">
+<!-- ═══ Pricing Section ═══ -->
+<section class="section" id="pricing">
     <div class="container">
         <div class="section-head reveal">
-            <span class="section-eyebrow">See it in action</span>
-            <h2>A sales dashboard that fills itself in</h2>
-            <p>Every chat becomes a tracked deal — no manual data entry.</p>
+            <span class="section-eyebrow">Transparent Pricing</span>
+            <h2>Plans Built for Real Estate Success</h2>
+            <p>Whether you're an independent property broker or a premier real estate builder, RealityConnect.ai scales with your inventory.</p>
         </div>
-        <div class="preview-panel reveal">
-            <div class="preview-stat">
-                <div class="num">₹45,000</div>
-                <div class="lbl">Pipeline Value</div>
+
+        <div class="pricing-grid">
+            <!-- Plan 1: Individual Broker -->
+            <div class="pricing-card reveal">
+                <div class="pricing-header">
+                    <span class="plan-tag">Solo Agent</span>
+                    <h3>Individual Broker</h3>
+                    <p class="plan-sub">Everything an independent property broker needs to qualify leads and close more deals.</p>
+                </div>
+                <div class="plan-price-wrap">
+                    <span class="price-val">Tailored Broker Tier</span>
+                    <span class="price-sub">Contact for custom pricing &amp; onboarding</span>
+                </div>
+                <ul class="plan-features">
+                    <li><span data-icon="check" aria-hidden="true"></span> 1 Connected WhatsApp Account (QR pairing)</li>
+                    <li><span data-icon="check" aria-hidden="true"></span> AI Property Lead Qualification (Hindi/Hinglish/English)</li>
+                    <li><span data-icon="check" aria-hidden="true"></span> Automated Brochure &amp; Floor Plan Delivery</li>
+                    <li><span data-icon="check" aria-hidden="true"></span> Automated Site Visit Scheduling</li>
+                    <li><span data-icon="check" aria-hidden="true"></span> Google Calendar Two-Way Sync</li>
+                    <li><span data-icon="check" aria-hidden="true"></span> T-24h &amp; T-2h Automated Visit Reminders</li>
+                    <li><span data-icon="check" aria-hidden="true"></span> Real Estate Deals Pipeline &amp; CSV Exports</li>
+                    <li><span data-icon="check" aria-hidden="true"></span> Client Phone Number Protection</li>
+                </ul>
+                <div class="plan-cta">
+                    <a href="https://wa.me/919835219550?text=Hi%2C%20I%20am%20interested%20in%20the%20Broker%20Plan%20for%20RealityConnect.ai" target="_blank" rel="noopener noreferrer" class="btn btn-outline btn-block">Get Broker Plan</a>
+                </div>
             </div>
-            <div class="preview-stat">
-                <div class="num">88/100</div>
-                <div class="lbl">Top Lead Score</div>
+
+            <!-- Plan 2: Agency / Builder -->
+            <div class="pricing-card featured reveal">
+                <div class="featured-ribbon">Most Popular for Developers</div>
+                <div class="pricing-header">
+                    <span class="plan-tag tag-featured">Agency / Builder</span>
+                    <h3>Agency &amp; Builder</h3>
+                    <p class="plan-sub">Complete property sales automation for growing agencies, builders, and property developers.</p>
+                </div>
+                <div class="plan-price-wrap">
+                    <span class="price-val">Enterprise Builder Tier</span>
+                    <span class="price-sub">Custom team sizing &amp; project setup</span>
+                </div>
+                <ul class="plan-features">
+                    <li><span data-icon="check" aria-hidden="true"></span> <strong>Everything in Broker Plan, plus:</strong></li>
+                    <li><span data-icon="check" aria-hidden="true"></span> Multi-Agent Team CRM &amp; Workload Balancing</li>
+                    <li><span data-icon="check" aria-hidden="true"></span> Round-Robin Lead Assignment Engine</li>
+                    <li><span data-icon="check" aria-hidden="true"></span> Response SLA Deadlines &amp; Manager Escalation</li>
+                    <li><span data-icon="check" aria-hidden="true"></span> Multiple Projects, Towers &amp; Unit Availability Grid</li>
+                    <li><span data-icon="check" aria-hidden="true"></span> Anti-Theft Phone Number Masking for Field Agents</li>
+                    <li><span data-icon="check" aria-hidden="true"></span> Bulk Project Update Broadcast Campaigns</li>
+                    <li><span data-icon="check" aria-hidden="true"></span> Priority Onboarding &amp; Account Manager</li>
+                </ul>
+                <div class="plan-cta">
+                    <a href="https://wa.me/919835219550?text=Hi%2C%20I%20would%20like%20to%20talk%20to%20sales%20and%20book%20a%20demo%20for%20RealityConnect.ai" target="_blank" rel="noopener noreferrer" class="btn btn-primary btn-block">Talk to Sales / Book Demo</a>
+                </div>
             </div>
-            <div class="preview-stat">
-                <div class="num">1.8s</div>
-                <div class="lbl">Avg. AI Response Time</div>
+        </div>
+    </div>
+</section>
+
+<!-- ═══ Trust, Privacy & Security Section ═══ -->
+<section class="section section-tint" id="trust">
+    <div class="container">
+        <div class="section-head reveal">
+            <span class="section-eyebrow">Enterprise Security</span>
+            <h2>Your Property Leads. Your Data. Your Control.</h2>
+            <p>Your customer conversations and property inquiries are valuable business assets. Manage them through controlled, secure, and organized workflows.</p>
+        </div>
+
+        <div class="trust-grid reveal">
+            <div class="trust-card">
+                <div class="trust-icon"><span data-icon="shield-check" aria-hidden="true"></span></div>
+                <h4>Tenant Data Isolation</h4>
+                <p>Every builder and broker account operates within an isolated database partition. Your leads, customer phone numbers, and chat logs are never co-mingled.</p>
             </div>
-            <div class="preview-stat">
-                <div class="num">24/7</div>
-                <div class="lbl">Always Replying</div>
+            <div class="trust-card">
+                <div class="trust-icon"><span data-icon="users" aria-hidden="true"></span></div>
+                <h4>Role-Based Access Controls</h4>
+                <p>Separate permissions for Admins, Sales Managers, and Field Agents ensure team members only access deals and inquiries assigned to them.</p>
+            </div>
+            <div class="trust-card">
+                <div class="trust-icon"><span data-icon="lock" aria-hidden="true"></span></div>
+                <h4>Field Agent Phone Masking</h4>
+                <p>Protect valuable prospective buyers with built-in phone number masking (e.g., +91 98765 XXXXX) to prevent lead leakage across your sales team.</p>
+            </div>
+            <div class="trust-card">
+                <div class="trust-icon"><span data-icon="activity" aria-hidden="true"></span></div>
+                <h4>Complete Audit Timelines</h4>
+                <p>Trace every deal reassignment, automated brochure drop, site visit schedule, and status transition with complete historical audit logs.</p>
+            </div>
+        </div>
+
+        <!-- RERA Workflow Callout -->
+        <div class="rera-callout-card reveal">
+            <div class="rera-badge"><span data-icon="building-2" aria-hidden="true"></span> RERA Workflow Ready</div>
+            <div class="rera-content">
+                <h3>Designed for RERA-Aware Property Sales Workflows</h3>
+                <p>Organize customer inquiries, follow-ups, site visits, and property conversations with greater visibility, accurate property specifications, and organized audit records.</p>
+                <div class="rera-disclaimer">
+                    <span data-icon="info" aria-hidden="true"></span>
+                    <span><strong>Regulatory Note:</strong> RERA registration, official disclosures, and statutory regulatory compliance remain the sole responsibility of the respective builder, broker, or agency. RealityConnect.ai provides communication management software.</span>
+                </div>
             </div>
         </div>
     </div>
@@ -189,10 +502,11 @@
 <section class="section">
     <div class="container">
         <div class="cta-band reveal">
-            <h2>Ready to let AI run your WhatsApp?</h2>
-            <p>Create your free account and connect your WhatsApp number in minutes.</p>
+            <h2>Ready to Turn WhatsApp Inquiries Into Real Estate Sales?</h2>
+            <p>Join real estate developers, agencies, and brokers automating their property pipeline today.</p>
             <div class="hero-cta">
-                <a href="/signup" class="btn btn-primary btn-lg"><span data-icon="rocket" aria-hidden="true"></span> Get Started Free</a>
+                <a href="https://wa.me/919835219550?text=Hi%2C%20I%20would%20like%20to%20book%20a%20free%20demo%20for%20RealityConnect.ai" target="_blank" rel="noopener noreferrer" class="btn btn-primary btn-lg"><span data-icon="rocket" aria-hidden="true"></span> Book a Free Demo</a>
+                <a href="/login" class="btn btn-ghost btn-lg"><span data-icon="arrow-right" aria-hidden="true"></span> Sign In to Dashboard</a>
             </div>
         </div>
     </div>
@@ -203,25 +517,47 @@
     <div class="container">
         <div class="footer-top">
             <div class="footer-brand">
-                <span class="rc-emblem-badge rc-emblem-badge-footer">
-                    <img src="img/realityconnect-logo.png" alt="RealityConnect.ai logo" class="rc-emblem-img">
-                </span>
+                <a href="/" class="brand" aria-label="RealityConnect.ai">
+                    <span class="rc-emblem-badge rc-emblem-badge-footer">
+                        <img src="img/realityconnect-logo.png" alt="RealityConnect.ai logo" class="rc-emblem-img">
+                    </span>
+                    <div class="brand-text">
+                        <div class="brand-title">RealityConnect.ai</div>
+                        <div class="brand-tagline">REAL ESTATE WHATSAPP AUTOMATION</div>
+                    </div>
+                </a>
+                <p class="footer-tag-desc">India's dedicated AI-powered WhatsApp CRM for Real Estate Builders, Developers, Agencies, and Property Brokers.</p>
             </div>
             <div class="footer-links">
-                <a href="#features">Features</a>
-                <a href="#how-it-works">How it works</a>
-                <a href="/login">Log In</a>
-                <a href="/signup">Sign Up</a>
+                <div class="footer-col">
+                    <div class="footer-col-title">Platform</div>
+                    <a href="#features">Features</a>
+                    <a href="#crm-preview">Real Estate CRM</a>
+                    <a href="#usp-meta">No Meta Verification</a>
+                    <a href="#how-it-works">How It Works</a>
+                </div>
+                <div class="footer-col">
+                    <div class="footer-col-title">Solutions</div>
+                    <a href="#pricing">For Builders</a>
+                    <a href="#pricing">For Property Brokers</a>
+                    <a href="#trust">Trust &amp; Security</a>
+                    <a href="#trust">RERA Workflows</a>
+                </div>
+                <div class="footer-col">
+                    <div class="footer-col-title">Account</div>
+                    <a href="/login">Log In</a>
+                    <a href="https://wa.me/919835219550?text=Hi%2C%20I%20would%20like%20to%20book%20a%20demo%20for%20RealityConnect.ai" target="_blank" rel="noopener noreferrer">Book Demo / Talk to Sales</a>
+                </div>
             </div>
         </div>
         <div class="footer-bottom">
-            <span>© <span id="year"></span> RealityConnect.ai. Built for growing businesses.</span>
-            <span>WhatsApp is a trademark of its respective owner. This product is not affiliated with WhatsApp Inc.</span>
+            <span>&copy; <span id="year"></span> RealityConnect.ai. Built for Real Estate Builders, Developers &amp; Brokers.</span>
+            <span>WhatsApp is a registered trademark of WhatsApp Inc. RealityConnect.ai is an independent software solution.</span>
         </div>
     </div>
 </footer>
 
 <script src="js/icons.js"></script>
-<script src="js/landing.js"></script>
+<script src="js/landing.js?v=3.1"></script>
 </body>
 </html>

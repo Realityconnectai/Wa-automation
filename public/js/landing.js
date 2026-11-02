@@ -5,13 +5,42 @@ document.addEventListener('DOMContentLoaded', () => {
     if (yearEl) yearEl.textContent = new Date().getFullYear();
 
     initNavScroll();
+    initMobileNav();
     initHeroCanvas();
-    initPhoneTilt();
-    initFloatParallax();
-    initFeatureTilt();
+    if (!prefersReducedMotion()) {
+        initPhoneTilt();
+        initFloatParallax();
+        initFeatureTilt();
+    }
     initReveal();
     initChatLoop();
 });
+
+function prefersReducedMotion() {
+    return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+}
+
+// ─── Mobile hamburger menu ─────────────────────────────────
+function initMobileNav() {
+    const nav = document.getElementById('landingNav');
+    const toggle = document.getElementById('navToggle');
+    const menu = document.getElementById('navMenu');
+    if (!nav || !toggle || !menu) return;
+
+    const setOpen = (open) => {
+        nav.classList.toggle('nav-open', open);
+        toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+        toggle.setAttribute('aria-label', open ? 'Close menu' : 'Open menu');
+    };
+
+    toggle.addEventListener('click', () => setOpen(!nav.classList.contains('nav-open')));
+    // Close after choosing any link in the menu
+    menu.querySelectorAll('a').forEach(a => a.addEventListener('click', () => setOpen(false)));
+    // Close on Escape, outside click, or when resizing back to desktop
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') setOpen(false); });
+    document.addEventListener('click', (e) => { if (!nav.contains(e.target)) setOpen(false); });
+    window.addEventListener('resize', () => { if (window.innerWidth > 980) setOpen(false); });
+}
 
 // ─── Nav background on scroll ──────────────────────────────
 function initNavScroll() {
@@ -67,7 +96,6 @@ function initHeroCanvas() {
         mouseY += (targetMouseY - mouseY) * 0.03;
 
         ctx.clearRect(0, 0, w, h);
-        // base dark wash so blobs feel embedded, not pasted
         for (const b of blobs) {
             const bx = (b.x + Math.sin(t * b.dx + b.phase) * 0.05 + (mouseX - 0.5) * 0.04) * w;
             const by = (b.y + Math.cos(t * b.dy + b.phase) * 0.05 + (mouseY - 0.5) * 0.04) * h;
@@ -84,7 +112,6 @@ function initHeroCanvas() {
     }
     raf = requestAnimationFrame(frame);
 
-    // Pause the animation when the hero scrolls out of view (saves battery/CPU)
     if ('IntersectionObserver' in window) {
         const io = new IntersectionObserver((entries) => {
             entries.forEach(entry => {
@@ -100,7 +127,7 @@ function initHeroCanvas() {
     }
 }
 
-// ─── 3D tilt on the phone mockup, following the pointer ────
+// ─── 3D tilt on the phone mockup ───────────────────────────
 function initPhoneTilt() {
     const scene = document.getElementById('heroScene');
     const phone = document.getElementById('phoneMock');
@@ -119,14 +146,15 @@ function initPhoneTilt() {
     });
 }
 
-// ─── Floating cards drift slightly with the pointer (parallax depth) ──
+// ─── Floating cards parallax depth ────────────────────────
 function initFloatParallax() {
     const scene = document.getElementById('heroScene');
     if (!scene) return;
     const cards = [
         { el: document.getElementById('fc1'), depth: 18 },
         { el: document.getElementById('fc2'), depth: 26 },
-        { el: document.getElementById('fc3'), depth: 12 }
+        { el: document.getElementById('fc3'), depth: 12 },
+        { el: document.getElementById('fc4'), depth: 20 }
     ].filter(c => c.el);
 
     scene.addEventListener('mousemove', (e) => {
@@ -138,17 +166,20 @@ function initFloatParallax() {
             c.el.style.marginTop = (py * c.depth * 0.6) + 'px';
         });
     });
+    scene.addEventListener('mouseleave', () => {
+        cards.forEach(c => { c.el.style.marginLeft = ''; c.el.style.marginTop = ''; });
+    });
 }
 
-// ─── Subtle 3D tilt on feature cards, following the cursor ─
+// ─── Feature cards 3D tilt ─────────────────────────────────
 function initFeatureTilt() {
-    const cards = document.querySelectorAll('.feature-card');
+    const cards = document.querySelectorAll('.re-feature-card, .feature-card, .pricing-card');
     cards.forEach(card => {
         card.addEventListener('mousemove', (e) => {
             const rect = card.getBoundingClientRect();
             const px = (e.clientX - rect.left) / rect.width - 0.5;
             const py = (e.clientY - rect.top) / rect.height - 0.5;
-            card.style.transform = `rotateY(${px * 10}deg) rotateX(${-py * 10}deg) translateY(-4px)`;
+            card.style.transform = `rotateY(${px * 8}deg) rotateX(${-py * 8}deg) translateY(-4px)`;
         });
         card.addEventListener('mouseleave', () => {
             card.style.transform = 'rotateY(0deg) rotateX(0deg) translateY(0)';
@@ -170,29 +201,43 @@ function initReveal() {
                 io.unobserve(entry.target);
             }
         });
-    }, { threshold: 0.15 });
+    }, { threshold: 0.12 });
     els.forEach(el => io.observe(el));
 }
 
-// ─── Looping demo conversation inside the phone mockup ─────
+// ─── Realistic Real Estate WhatsApp In-Mockup Chat Demo ────
 function initChatLoop() {
     const chat = document.getElementById('phoneChat');
     if (!chat) return;
 
     const script = [
-        { side: 'in', text: 'Hi! Do you have the Website Package in stock right now?' },
-        { side: 'out', text: 'Yes! ₹15,000, delivered in under 3 weeks. Want me to send the portfolio? 😊' },
-        { side: 'in', text: 'Yes please, and is there any discount?' },
-        { side: 'out', text: '10% off this month — I\'ll mark you as a hot lead for the team!' }
+        { side: 'in', text: 'Hi, I am looking for a 3BHK in Ranchi.' },
+        { side: 'out', text: 'Namaste! Welcome. I would be happy to help you find your ideal property.' },
+        { side: 'out', text: 'Could you please share your approximate budget?' },
+        { side: 'in', text: 'Between ₹70–90 Lakhs.' },
+        { side: 'out', text: 'Great! We have properties matching your requirements in Palm Heights (Morabadi). Would you like to receive the brochure or schedule a site visit?' },
+        { side: 'in', text: 'Send me the brochure.' },
+        {
+            side: 'out',
+            isHtml: true,
+            text: '<span>Absolutely! Here is the property brochure:</span><div class="chat-brochure-card"><div class="chat-brochure-icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"/><path d="M14 2v5a1 1 0 0 0 1 1h5"/></svg></div><div class="chat-brochure-info"><div class="chat-b-title">Palm_Heights_Brochure.pdf</div><div class="chat-b-meta">8.4 MB · 3BHK Floor Plans Included</div></div></div>'
+        },
+        { side: 'out', text: 'Would you like to schedule a site visit this weekend?' },
+        { side: 'in', text: 'Yes, Saturday 11:30 AM works.' },
+        {
+            side: 'out',
+            isHtml: true,
+            text: '<span>Site visit confirmed! ✅</span><div class="chat-visit-pill"><strong>📅 Sat 11:30 AM · Palm Heights, Ranchi</strong><small>Google Calendar synced · Reminder set for T-24h</small></div>'
+        }
     ];
 
-    let i = 0;
     let running = false;
 
-    function addBubble(side, text) {
+    function addBubble(side, text, isHtml = false) {
         const b = document.createElement('div');
         b.className = 'bubble ' + side;
-        b.textContent = text;
+        if (isHtml) b.innerHTML = text;
+        else b.textContent = text;
         chat.appendChild(b);
         chat.scrollTop = chat.scrollHeight;
     }
@@ -216,16 +261,16 @@ function initChatLoop() {
         running = true;
         chat.innerHTML = '';
         for (const msg of script) {
-            await new Promise(r => setTimeout(r, msg.side === 'out' ? 1100 : 900));
+            await new Promise(r => setTimeout(r, msg.side === 'out' ? 1000 : 750));
             if (msg.side === 'out') {
                 addTyping();
-                await new Promise(r => setTimeout(r, 1300));
+                await new Promise(r => setTimeout(r, 1100));
                 removeTyping();
             }
-            addBubble(msg.side, msg.text);
+            addBubble(msg.side, msg.text, !!msg.isHtml);
         }
         running = false;
-        setTimeout(step, 3200);
+        setTimeout(step, 4500);
     }
     step();
 }
