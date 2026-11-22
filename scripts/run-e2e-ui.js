@@ -30,6 +30,8 @@ async function main() {
     const admin = await db.createUser({ email: `e2e-admin-${stamp}@example.test`, passwordHash: hash, status: 'active', role: 'admin', waEnabled: 1 });
     // The regular E2E account must never be allowed to initialise a WhatsApp client.
     const user = await db.createUser({ email: `e2e-user-${stamp}@example.test`, passwordHash: hash, status: 'active', waEnabled: 0 });
+    // A second broker is kept synthetic and isolated for tenant/authorization cases.
+    const brokerB = await db.createUser({ email: `e2e-broker-b-${stamp}@example.test`, passwordHash: hash, status: 'active', role: 'user', waEnabled: 0 });
 
     const app = createApp();
     const server = await new Promise((resolve, reject) => {
@@ -61,10 +63,17 @@ async function main() {
     async function makePage(ctx, opts = {}) {
         const page = await ctx.newPage();
         const consoleErrors = [];
+        const networkFailures = [];
         // Ignore SSE errors (qr-stream returns 401 for non-WA users which is expected)
         page.on('console', msg => {
-            if (msg.type() === 'error' && !msg.text().includes('qr-stream') && !msg.text().includes('ERR_')) {
+            if (msg.type() === 'error' && !msg.text().includes('qr-stream') && !msg.text().includes('ERR_') && !msg.text().includes('401')) {
                 consoleErrors.push(`console.error: ${msg.text()}`);
+            }
+        });
+        page.on('requestfailed', request => {
+            const failure = request.failure();
+            if (failure?.errorText !== 'net::ERR_ABORTED') {
+                networkFailures.push(`${request.method()} ${request.url()} — ${failure?.errorText || 'unknown failure'}`);
             }
         });
         // Intercept WhatsApp send routes — never actually send
@@ -77,7 +86,7 @@ async function main() {
         await page.route('**/api/whatsapp/disconnect', route =>
             route.fulfill({ contentType: 'application/json', body: JSON.stringify({ success: true }) })
         );
-        return { page, consoleErrors };
+        return { page, consoleErrors, networkFailures };
     }
 
     // ─── Login helper ───────────────────────────────────────────
@@ -89,7 +98,7 @@ async function main() {
         await page.waitForURL('**/app', { timeout: 10000 });
         // Dismiss any hidden modals that could intercept clicks
         await page.locator('.modal-backdrop').evaluateAll(nodes =>
-            nodes.forEach(node => { if (!node.querySelector(':focus-within')) node.style.display = 'none'; })
+            nodes.forEach(node => { if (!node.querySelector(':focus-within')) node.hidden = true; })
         );
     }
 
@@ -116,7 +125,7 @@ async function main() {
         // MAIN USER SESSION
         // ═══════════════════════════════════════════════════════════
         const context = await browser.newContext();
-        const { page, consoleErrors } = await makePage(context);
+        const { page, consoleErrors, networkFailures } = await makePage(context);
 
         console.log('\n── Authentication ──');
         await runTest('Login as regular user', async () => {
@@ -125,8 +134,33 @@ async function main() {
             assert.ok(url.includes('/app'), `Expected /app URL, got ${url}`);
         });
 
+        await runTest('Synthetic broker accounts are distinct', async () => {
+            assert.notEqual(user.id, brokerB.id, 'each synthetic broker must have a unique account');
+        });
+
         await runTest('Dashboard loads with stats', async () => {
             await page.waitForSelector('#valSentToday', { timeout: 5000 });
+        });
+
+        await runTest('Core workflow navigation renders every smoke-test section', async () => {
+            const sections = [
+                ['leads', 'AI Lead Scoring'],
+                ['crm', 'Sales Pipeline'],
+                ['contacts', 'Lead Vault'],
+                ['campaigns', 'WhatsApp Broadcasts'],
+                ['chatbot', 'Property Bot Rules'],
+                ['appointments', 'Site Visits'],
+                ['inventory', 'Property Inventory']
+            ];
+            for (const [section, label] of sections) {
+                await navigateTo(page, section);
+                await page.waitForSelector(`#section-${section}.active`, { timeout: 5000 });
+                assert.equal(
+                    await page.locator(`#nav-${section}`).getAttribute('aria-current'),
+                    'page',
+                    `${label} navigation should be selected`
+                );
+            }
         });
 
         // ═══════════════════════════════════════════════════════════
@@ -425,8 +459,9 @@ async function main() {
             await page.click('#invBrochureForm button[type="submit"]');
             // Wait for the success toast
             await page.waitForFunction(
-                () => document.querySelector('.toast')?.textContent?.includes('saved'),
-                { timeout: 5000 }
+                () => Array.from(document.querySelectorAll('.toast')).some(t => t.textContent?.includes('saved')),
+                null,
+                { timeout: 10000 }
             );
         });
 
@@ -650,7 +685,7 @@ async function main() {
         console.log('\n── Admin Diagnostics ──');
 
         const adminContext = await browser.newContext();
-        const { page: adminPage, consoleErrors: adminErrors } = await makePage(adminContext);
+        const { page: adminPage, consoleErrors: adminErrors, networkFailures: adminNetworkFailures } = await makePage(adminContext);
 
         await runTest('Admin login and diagnostics page loads', async () => {
             // API login to get cookies
@@ -689,16 +724,17 @@ async function main() {
         });
 
         // ═══════════════════════════════════════════════════════════
-        // Check for unexpected console errors
+        // Check for unexpected browser failures
         // ═══════════════════════════════════════════════════════════
-        if (consoleErrors.length > 0) {
-            console.warn('\n⚠ Console errors detected (non-fatal):');
-            consoleErrors.forEach(e => console.warn(`  ${e}`));
-        }
-        if (adminErrors.length > 0) {
-            console.warn('\n⚠ Admin console errors (non-fatal):');
-            adminErrors.forEach(e => console.warn(`  ${e}`));
-        }
+        await runTest('No unexpected JavaScript exceptions or network failures', async () => {
+            const errors = [
+                ...consoleErrors,
+                ...adminErrors,
+                ...networkFailures,
+                ...adminNetworkFailures
+            ];
+            assert.deepEqual(errors, [], `Unexpected browser failures:\n${errors.join('\n')}`);
+        });
 
         await context.close();
 

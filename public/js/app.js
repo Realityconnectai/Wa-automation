@@ -305,7 +305,7 @@ async function loadDashboard() {
         // Update demo mode indicator
         const indicator = document.getElementById('modeIndicator');
         if (indicator) {
-            indicator.removeAttribute('style');
+            indicator.hidden = false;
             if (stats.demoMode) {
                 indicator.innerHTML = `${Icon('flask-conical', 'icon-inline')}Demo Mode`;
                 indicator.classList.add('text-warning');
@@ -820,7 +820,7 @@ function renderCrmCharts(a) {
         const items = INTEREST_ORDER.map(i => ({ ...i, value: mixMap[i.key] || 0 }));
         if (items.every(i => i.value === 0)) {
             intEl.hidden = true;
-            if (legendIntEl) legendIntEl.innerHTML = '<p class="chart-empty">No lead analyses yet — run "Analyze All Chats" in the Lead Analysis tab.</p>';
+            if (legendIntEl) legendIntEl.innerHTML = '<p class="chart-empty">No lead analyses yet — run "Analyze All Chats" in the AI Lead Scoring tab.</p>';
         } else {
             intEl.hidden = false;
             crmCharts.interest = new Chart(intEl, {
@@ -983,7 +983,7 @@ async function loadCrm() {
                 <div class="empty-state grid-col-all">
                     <span class="empty-state-icon" aria-hidden="true">${Icon('trending-up')}</span>
                     <div class="empty-state-title">No deals found</div>
-                    <p>${isCrmOverdueActive ? 'No overdue deals requiring escalation right now.' : 'Run a lead analysis (Lead Analysis tab) or add a deal manually — sales chats become deals automatically.'}</p>
+                    <p>${isCrmOverdueActive ? 'No overdue deals requiring escalation right now.' : 'Run AI lead scoring (AI Lead Scoring tab) or add a deal manually — sales chats become deals automatically.'}</p>
                 </div>`;
             return;
         }
@@ -1004,7 +1004,7 @@ async function loadCrm() {
                 </div>`;
         }).join('');
     } catch (err) {
-        showErrorBanner('crmError', 'Failed to load CRM pipeline.', loadCrm);
+        showErrorBanner('crmError', 'Failed to load sales pipeline.', loadCrm);
         document.getElementById('kanbanBoard').innerHTML = '';
     }
 }
@@ -1232,7 +1232,7 @@ async function openDealModal(phone) {
                 </div>` : `
                 <div class="modal-section">
                     <h3>${Icon('target', 'icon-inline')}AI Conversation Insight</h3>
-                    <p class="text-secondary-sm">Not analyzed yet — run it from the Lead Analysis tab.</p>
+                    <p class="text-secondary-sm">Not analyzed yet — run it from the AI Lead Scoring tab.</p>
                 </div>`}
 
             <div class="modal-section">
@@ -1626,7 +1626,7 @@ function renderProductList(products) {
     if (!container) return;
 
     if (products.length === 0) {
-        container.innerHTML = '<p class="text-secondary-sm">No products yet — add your catalog above so the AI can quote it to customers.</p>';
+        container.innerHTML = '<p class="text-secondary-sm">No properties or projects yet — add them above so the AI can share them with leads.</p>';
         return;
     }
 
@@ -1716,16 +1716,16 @@ function renderBusinessProfile(profile) {
 async function analyzeBusiness() {
     const btn = document.getElementById('analyzeBusinessBtn');
     btn.disabled = true;
-    btn.innerHTML = `<span class="btn-icon" aria-hidden="true">${Icon('hourglass')}</span> Analyzing your business…`;
+    btn.innerHTML = `<span class="btn-icon" aria-hidden="true">${Icon('hourglass')}</span> Analyzing your real estate agency…`;
     try {
         const profile = await api('/api/business/analyze', { method: 'POST' });
         renderBusinessProfile(profile);
-        showToast('Business analysis complete! The AI will now use this in replies and lead scoring.', 'success');
+        showToast('Real estate agency analysis complete! The AI will now use this in replies and lead scoring.', 'success');
     } catch (err) {
         showToast(err.message || 'Business analysis failed', 'error');
     } finally {
         btn.disabled = false;
-        btn.innerHTML = `<span class="btn-icon" aria-hidden="true">${Icon('brain')}</span> Analyze My Business`;
+        btn.innerHTML = `<span class="btn-icon" aria-hidden="true">${Icon('brain')}</span> Analyze My Real Estate Agency`;
     }
 }
 
@@ -1744,7 +1744,7 @@ async function loadChatbotRules() {
             container.innerHTML = `
                 <div class="empty-state">
                     <span class="empty-state-icon" aria-hidden="true">${Icon('bot')}</span>
-                    <div class="empty-state-title">No chatbot rules yet</div>
+                    <div class="empty-state-title">No property bot rules yet</div>
                     <p>Add your first rule above to get started!</p>
                 </div>`;
             return;
@@ -1788,7 +1788,7 @@ async function loadChatbotRules() {
     } catch (err) {
         console.error('Failed to load chatbot rules:', err);
         hideSkeleton('rulesSkeleton');
-        showErrorBanner('chatbotError', 'Failed to load chatbot rules.', loadChatbotRules);
+        showErrorBanner('chatbotError', 'Failed to load property bot rules.', loadChatbotRules);
         document.getElementById('rulesList').innerHTML = '';
     }
 }
@@ -1922,7 +1922,7 @@ async function loadContacts(offset = contactsCurrentOffset) {
                     <td colspan="8">
                         <div class="empty-state">
                             <span class="empty-state-icon" aria-hidden="true">${Icon('users')}</span>
-                            <div class="empty-state-title">No contacts found</div>
+                            <div class="empty-state-title">No leads found</div>
                             <p>${search || label ? 'Try adjusting your search or label filter.' : 'Add your first contact above, or import a CSV!'}</p>
                         </div>
                     </td>
@@ -1984,7 +1984,7 @@ async function loadContacts(offset = contactsCurrentOffset) {
             });
         });
     } catch (err) {
-        showErrorBanner('contactsError', 'Failed to load contacts.', () => loadContacts(offset));
+        showErrorBanner('contactsError', 'Failed to load leads.', () => loadContacts(offset));
     }
 }
 
@@ -2856,7 +2856,7 @@ async function openOutreachModal(opts = {}) {
     const isFromCampaigns = !!opts.fromCampaigns;
     const modalTitle = document.getElementById('outreachModalTitle');
     if (modalTitle) {
-        modalTitle.textContent = isFromCampaigns ? 'Create Campaign' : 'Send Outreach';
+        modalTitle.textContent = isFromCampaigns ? 'Create WhatsApp Broadcast' : 'Send Outreach';
     }
 
     const composeView = document.getElementById('outreachComposeView');
@@ -3116,7 +3116,7 @@ async function loadCampaigns(offset = 0) {
     clearErrorBanner('campaignsError');
     const tbody = document.getElementById('campaignsBody');
     if (tbody) {
-        tbody.innerHTML = `<tr><td colspan="9" class="empty-state">Loading campaigns…</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="9" class="empty-state">Loading WhatsApp broadcasts…</td></tr>`;
     }
 
     try {
@@ -3137,9 +3137,9 @@ async function loadCampaigns(offset = 0) {
         renderCampaignsPagination(meta.total, offset, meta.limit);
     } catch (err) {
         if (tbody) {
-            tbody.innerHTML = `<tr><td colspan="10" class="empty-state text-danger">Failed to load campaigns.</td></tr>`;
+            tbody.innerHTML = `<tr><td colspan="10" class="empty-state text-danger">Failed to load WhatsApp broadcasts.</td></tr>`;
         }
-        showErrorBanner('campaignsError', err.message || 'Failed to load campaigns', () => loadCampaigns(offset));
+        showErrorBanner('campaignsError', err.message || 'Failed to load WhatsApp broadcasts', () => loadCampaigns(offset));
     }
 }
 
@@ -3153,8 +3153,8 @@ function renderCampaignsTable(jobs) {
                 <td colspan="10">
                     <div class="empty-state">
                         <span class="empty-state-icon" aria-hidden="true">${Icon('send')}</span>
-                        <div class="empty-state-title">No campaigns found</div>
-                        <p>Launch an outreach campaign from Contacts to see campaign history and delivery tracking here.</p>
+                        <div class="empty-state-title">No WhatsApp broadcasts found</div>
+                        <p>Launch a WhatsApp broadcast from Lead Vault to see broadcast history and delivery tracking here.</p>
                     </div>
                 </td>
             </tr>`;
@@ -3565,8 +3565,8 @@ async function loadAppointments() {
                     <td colspan="6">
                         <div class="empty-state">
                             <span class="empty-state-icon" aria-hidden="true">${Icon('calendar-clock')}</span>
-                            <div class="empty-state-title">No appointments yet</div>
-                            <p>Bookings made by your chatbot or added manually below will show up here.</p>
+                            <div class="empty-state-title">No site visits yet</div>
+                            <p>Site visits scheduled by your property bot or added manually below will show up here.</p>
                         </div>
                     </td>
                 </tr>`;
@@ -3589,7 +3589,7 @@ async function loadAppointments() {
                         <div class="flex-center-gap-8">
                             <button class="btn btn-sm btn-secondary" data-action="view-appointment" data-id="${a.id}" type="button">View</button>
                             ${a.status === 'confirmed'
-                                ? `<button class="btn btn-sm btn-danger" data-action="cancel-appointment" data-id="${a.id}" aria-label="Cancel appointment" type="button">Cancel</button>`
+                                ? `<button class="btn btn-sm btn-danger" data-action="cancel-appointment" data-id="${a.id}" aria-label="Cancel site visit" type="button">Cancel</button>`
                                 : ''}
                         </div>
                     </td>
@@ -3599,7 +3599,7 @@ async function loadAppointments() {
 
         document.getElementById('apptBookingDisabledNotice').style.display = 'none';
     } catch (err) {
-        showErrorBanner('appointmentsError', 'Failed to load appointments.', loadAppointments);
+        showErrorBanner('appointmentsError', 'Failed to load site visits.', loadAppointments);
     }
 
     loadApptSlotOptions();
@@ -3615,11 +3615,11 @@ async function openAppointmentDetailModal(appointmentId) {
     const subTitleEl = document.getElementById('appointmentDetailSubTitle');
     const bodyEl = document.getElementById('appointmentDetailModalBody');
 
-    if (bodyEl) bodyEl.innerHTML = '<div class="empty-state">Loading appointment details…</div>';
+    if (bodyEl) bodyEl.innerHTML = '<div class="empty-state">Loading site visit details…</div>';
 
     try {
         const appt = await api(`/api/appointments/${appointmentId}`);
-        if (titleEl) titleEl.textContent = `Appointment with ${appt.contact_name || appt.phone}`;
+        if (titleEl) titleEl.textContent = `Site Visit with ${appt.contact_name || appt.phone}`;
         if (subTitleEl) subTitleEl.textContent = `ID: ${appt.id} • ${formatDate(appt.start_at)}`;
 
         const reminders = appt.reminders || [];
@@ -3719,7 +3719,7 @@ async function openAppointmentDetailModal(appointmentId) {
                     </div>` : ''}
 
                 <div class="modal-section mt-16">
-                    <h3>${Icon('bell', 'icon-inline')}Appointment Reminders (24h & 2h)</h3>
+                    <h3>${Icon('bell', 'icon-inline')}Site Visit Reminders (24h & 2h)</h3>
                     <p class="text-secondary-sm">Automated WhatsApp reminders scheduled to ensure client attendance. <strong>✓ Sent</strong> indicates confirmed dispatch to WhatsApp with a valid message ID by the server (sent, not read receipt).</p>
                     <div class="reminder-cards-grid">
                         ${renderReminderCard('24 Hours Before Reminder', r24)}
@@ -3754,7 +3754,7 @@ async function openAppointmentDetailModal(appointmentId) {
         }, 3500);
     } catch (err) {
         if (bodyEl) {
-            bodyEl.innerHTML = `<div class="empty-state text-danger">Failed to load appointment details: ${escapeHtml(err.message)}</div>`;
+            bodyEl.innerHTML = `<div class="empty-state text-danger">Failed to load site visit details: ${escapeHtml(err.message)}</div>`;
         }
     }
 }
@@ -3772,7 +3772,7 @@ function closeAppointmentDetailModal() {
 }
 
 async function cancelAppointment(id, btn) {
-    if (!confirm('Cancel this appointment?')) return;
+    if (!confirm('Cancel this site visit?')) return;
     if (btn) {
         if (btn.disabled) return;
         btn.disabled = true;
@@ -3782,9 +3782,9 @@ async function cancelAppointment(id, btn) {
     try {
         const res = await api(`/api/appointments/${id}`, { method: 'DELETE' });
         if (res && res.alreadyCancelled) {
-            showToast('Appointment is already cancelled', 'info');
+            showToast('Site visit is already cancelled', 'info');
         } else {
-            showToast('Appointment cancelled', 'success');
+            showToast('Site visit cancelled', 'success');
         }
         await loadAppointments();
         const subTitleEl = document.getElementById('appointmentDetailSubTitle');
@@ -3792,7 +3792,7 @@ async function cancelAppointment(id, btn) {
             await openAppointmentDetailModal(id);
         }
     } catch (err) {
-        showToast(err.message || 'Failed to cancel appointment', 'error');
+        showToast(err.message || 'Failed to cancel site visit', 'error');
         await loadAppointments();
     } finally {
         if (btn) {
@@ -3974,7 +3974,7 @@ async function loadBookingSettings() {
         }
         if (tzSelect) tzSelect.value = s.timezone;
     } catch (err) {
-        showToast('Failed to load booking settings', 'error');
+        showToast('Failed to load site visit settings', 'error');
     }
 }
 
@@ -4007,12 +4007,12 @@ function initBookingSettings() {
                     bookingEnabled: document.getElementById('bookingEnabled').checked
                 })
             });
-            showToast('Booking settings saved!', 'success');
+            showToast('Site visit settings saved!', 'success');
         } catch (err) {
-            showToast(err.message || 'Failed to save booking settings', 'error');
+            showToast(err.message || 'Failed to save site visit settings', 'error');
         } finally {
             btn.disabled = false;
-            btn.textContent = 'Save Booking Settings';
+            btn.textContent = 'Save Site Visit Settings';
         }
     });
 
@@ -4026,7 +4026,7 @@ function initBookingSettings() {
                 method: 'PUT',
                 body: JSON.stringify({ ...s, bookingEnabled: e.target.checked })
             });
-            showToast(e.target.checked ? 'Chatbot booking enabled' : 'Chatbot booking disabled', 'success');
+            showToast(e.target.checked ? 'Property bot site visit scheduling enabled' : 'Property bot site visit scheduling disabled', 'success');
         } catch (err) {
             showToast(err.message || 'Failed to update', 'error');
             e.target.checked = !e.target.checked;
@@ -4964,11 +4964,11 @@ document.addEventListener('DOMContentLoaded', async () => {
                     url:         document.getElementById('prodUrl').value.trim()
                 })
             });
-            showToast('Added to catalog!', 'success');
+            showToast('Added to Property Inventory!', 'success');
             document.getElementById('addProductForm').reset();
             loadBusiness();
         } catch (err) {
-            showToast('Failed to add product', 'error');
+            showToast('Failed to add property or project', 'error');
         }
     });
 
@@ -5061,15 +5061,15 @@ document.addEventListener('DOMContentLoaded', async () => {
                 method: 'POST',
                 body: JSON.stringify({ phone, contactName, notes, startIso })
             });
-            showToast('Appointment booked!', 'success');
+            showToast('Site visit scheduled!', 'success');
             document.getElementById('apptBookForm').reset();
             loadAppointments();
         } catch (err) {
-            showToast(err.message || 'Failed to book appointment', 'error');
+            showToast(err.message || 'Failed to schedule site visit', 'error');
             loadApptSlotOptions();
         } finally {
             btn.disabled = false;
-            btn.textContent = 'Book Appointment';
+            btn.textContent = 'Schedule Site Visit';
         }
     });
 

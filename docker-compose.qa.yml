@@ -1,0 +1,21 @@
+name: realityconnect-qa
+
+services:
+  qa-postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: wa_test
+      POSTGRES_USER: qa_user
+      POSTGRES_PASSWORD: qa_password
+    ports:
+      - "127.0.0.1:55432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U qa_user -d wa_test"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    volumes:
+      - qa-postgres-data:/var/lib/postgresql/data
+
+volumes:
+  qa-postgres-data:

@@ -14,6 +14,8 @@
     "test:watch": "jest --watch",
     "test:db": "node scripts/run-tests-with-db.js",
     "test:e2e:ui": "node scripts/run-e2e-with-db.js",
+    "qa:preflight": "node scripts/qa/preflight.js",
+    "qa:e2e": "node scripts/run-e2e-with-db.js",
     "lint": "node scripts/lint.js",
     "check:secrets": "node scripts/check-secrets.js",
     "package": "node scripts/create-safe-archive.js",

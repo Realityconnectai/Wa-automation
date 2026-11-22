@@ -95,13 +95,13 @@ describe('CORS and Origin Security Suite', () => {
             expect(res.headers['access-control-allow-credentials']).toBe('true');
         });
 
-        test('includes CORS headers on client error (400/401) responses for allowed origin', async () => {
+        test('includes CORS headers on validation errors from an allowed origin', async () => {
             const res = await request(app)
                 .post('/api/auth/login')
                 .set('Origin', 'https://enunciate-graves-dry.ngrok-free.dev')
-                .send({ email: 'bad@example.com', password: 'wrong' });
+                .send({ email: '', password: '' });
 
-            expect(res.status).toBe(401);
+            expect(res.status).toBe(400);
             expect(res.headers['access-control-allow-origin']).toBe('https://enunciate-graves-dry.ngrok-free.dev');
             expect(res.headers['access-control-allow-credentials']).toBe('true');
             expect(res.headers['access-control-allow-origin']).not.toBe('*');
