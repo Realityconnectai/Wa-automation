@@ -753,7 +753,7 @@ async function initWhatsAppClient(userId, options = {}) {
     tracker.logLibraryFacts({
         wwebjsVersion,
         puppeteerVersion,
-        webVersionCache: 'none'
+        webVersionCache: 'remote/2.3000.1048347649-alpha'
     });
 
     clearTimers(s);
@@ -809,8 +809,17 @@ async function initWhatsAppClient(userId, options = {}) {
             // Keep Chromium's genuine platform identity; whatsapp-web.js skips
             // both its default UA argument and page-level override for false.
             userAgent: false,
+            // Pin to the WhatsApp Web version that wwjs 1.34.7 was validated against.
+            // With type:'none' the live WA Web bundle is loaded, whose latest bootloader
+            // introduced a WAWebSocketModel dependency cycle that crashes Chromium 156
+            // before Socket is available. Using the wppconnect remote archive pins us
+            // to a known-good bundle; strict:false falls through to the live page only
+            // if the pinned version is unavailable from the archive.
+            webVersion: '2.3000.1048347649-alpha',
             webVersionCache: {
-                type: 'none'
+                type: 'remote',
+                remotePath: 'https://raw.githubusercontent.com/wppconnect-team/wa-version/main/html/{version}.html',
+                strict: false
             },
             puppeteer: {
                 headless: 'new',
