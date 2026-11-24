@@ -272,7 +272,8 @@ async function tryBrochureDrop(userId, phone, contactName, text, client, msg, in
                 filePath: asset.storage_path,
                 mimeType: asset.mime_type,
                 fileName: asset.display_name || asset.file_name,
-                caption:  `${project.name} — Brochure${reraLabel}`
+                caption:  `${project.name} — Brochure${reraLabel}`,
+                mediaAssetId: asset.id
             });
             sentCount++;
         } catch (e) {
@@ -287,7 +288,8 @@ async function tryBrochureDrop(userId, phone, contactName, text, client, msg, in
                 filePath: asset.storage_path,
                 mimeType: asset.mime_type,
                 fileName: asset.display_name || asset.file_name,
-                caption:  `${project.name} — Virtual Walkthrough`
+                caption:  `${project.name} — Virtual Walkthrough`,
+                mediaAssetId: asset.id
             });
             sentCount++;
         } catch (e) {

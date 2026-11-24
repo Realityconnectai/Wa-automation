@@ -207,6 +207,13 @@ function attachPageDiagnostics(page, tracker, onNavigation = null, onResponse = 
     page.on('load', async () => {
         tracker.log('PAGE_LOAD', 'DOM load complete');
         try {
+            await page.evaluate(() => {
+                if (!window.__rcDocToken) {
+                    window.__rcDocToken = 'rc_' + Date.now() + '_' + Math.random().toString(36).slice(2);
+                }
+            });
+        } catch (_) {}
+        try {
             const waVer = await page.evaluate(() => {
                 try {
                     return window.Debug?.VERSION || 'unknown';

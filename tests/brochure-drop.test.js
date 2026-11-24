@@ -142,7 +142,59 @@ describe('Brochure drop — trigger matching and asset delivery', () => {
         expect(result.action).toBe('assets_sent');
         expect(result.projectName).toBe('Sunrise Towers');
         expect(mediaCalls.length).toBeGreaterThanOrEqual(1);
-        mediaCalls.forEach(c => { expect(c.filePath || '').not.toContain('valley'); });
+        expect(mediaCalls[0].mediaAssetId).toBeDefined();
+        mediaCalls.forEach(c => {
+            expect(c.filePath || '').not.toContain('valley');
+            expect(c.mediaAssetId).toBeDefined();
+        });
+    });
+
+    test('brochure drop passes mediaAssetId and delivers media from database BYTEA even when disk path is missing', async () => {
+        const { createProject: dbCreateProject, createMediaAsset } = require('../src/services/database');
+        const { runSql } = require('../src/services/db-pool');
+        const messaging = require('../src/services/messaging');
+
+        const proj = await dbCreateProject(userAId, {
+            name: 'DB Only Towers', city: 'Ranchi', propertyType: 'residential'
+        });
+        const fakePdfBytes = Buffer.concat([PDF_MAGIC, Buffer.from('DATABASE_BACKED_CONTENT_TEST')]);
+        const asset = await createMediaAsset(userAId, {
+            projectId: proj.id,
+            assetType: 'brochure',
+            fileName: 'db_only_brochure.pdf',
+            storagePath: 'D:\\NON_EXISTENT_WINDOWS_PATH\\invalid.pdf',
+            mimeType: 'application/pdf',
+            sizeBytes: fakePdfBytes.length,
+            reraVerified: false
+        });
+        // Populate BYTEA data column in PostgreSQL
+        await runSql('UPDATE media_assets SET data = $1 WHERE id = $2', [fakePdfBytes, asset.id]);
+
+        const mediaCalls = [];
+        const sendMediaSpy = jest.spyOn(messaging, 'sendMedia').mockImplementation(async (uid, phone, opts) => {
+            mediaCalls.push(opts);
+            // Verify that loadMediaAsset retrieves the database buffer
+            const { loadMediaAsset } = require('../src/services/media-storage');
+            const loaded = await loadMediaAsset(uid, opts.mediaAssetId);
+            expect(loaded).not.toBeNull();
+            expect(loaded.buffer).toEqual(fakePdfBytes);
+            return { waMessageId: 'fake-db-sent' };
+        });
+
+        try {
+            const { tryBrochureDrop } = require('../src/services/brochure-drop');
+            const msg = makeMockMsg('919876543219', 'Send info for DB Only Towers');
+            const result = await tryBrochureDrop(userAId, '919876543219', 'Buyer DB',
+                'Send info for DB Only Towers', null, msg, Date.now());
+
+            expect(result.handled).toBe(true);
+            expect(result.action).toBe('assets_sent');
+            expect(mediaCalls).toHaveLength(1);
+            expect(mediaCalls[0].mediaAssetId).toBe(asset.id);
+            expect(mediaCalls[0].filePath).toBe('D:\\NON_EXISTENT_WINDOWS_PATH\\invalid.pdf');
+        } finally {
+            sendMediaSpy.mockRestore();
+        }
     });
 
     test('project-name-only message triggers the matching tenant project', async () => {

@@ -99,18 +99,19 @@ function countActiveSessions() {
  * today; this makes it safe regardless of who calls it next.
  */
 /**
- * Detects post-ready WhatsApp Web reloads and initiates clean session restart.
+ * Detects post-ready WhatsApp Web reloads and distinguishes benign SPA navigations.
  *
  * WhatsApp Web occasionally reloads its page (~5-6m after initial linking).
  * Upstream whatsapp-web.js inject() aborts on reloaded pages due to its
  * _hasSyncedHandled guard, leaving the client in a "zombie CONNECTED" state
  * where no Store listeners or LoadUtils exist on the reloaded DOM.
  *
- * Because session credentials are already saved to disk (.wwebjs_auth/user_X),
- * triggering a clean restart revives the session via the fast resume path (~15s)
- * with all message listeners cleanly re-attached.
+ * However, normal SPA history changes (pushState/replaceState) emit framenavigated
+ * on the same document while the execution context and WebSocket connection remain
+ * fully healthy. We perform bounded verification against document identity tokens
+ * and connection health before deciding whether a clean restart is required.
  */
-function handlePageNavigation(userId, s, url) {
+async function handlePageNavigation(userId, s, url, frame) {
     if (!s || s.destroyed || s.userDisconnected || s.restartTimer || !s.isConnected) {
         return;
     }
@@ -118,15 +119,120 @@ function handlePageNavigation(userId, s, url) {
     if (url && (url.includes('post_logout=1') || url.includes('/logout'))) {
         return;
     }
-
+    // Prevent overlapping verifications or multiple restart timers from rapid navigation events
+    if (s.isVerifyingNavigation) {
+        return;
+    }
+    s.isVerifyingNavigation = true;
+    const currentGen = s.gen;
     const tracker = getLinkingTracker(userId);
-    console.warn(`🔄 [user ${userId}] WhatsApp Web reloaded after ready (zombie prevention) — scheduling clean restart.`);
-    tracker.log('RELOAD_DETECTED', `url="${url || ''}" action="scheduleRestart"`);
 
-    s.isConnected = false;
-    clearTimers(s);
-    s.restartSchedulingPromise = scheduleRestart(userId, 2000);
-    s.restartSchedulingPromise.catch(err => console.error(JSON.stringify({ event: 'WA_RESTART_SCHEDULE_FAILED', userId, message: String(err?.message || err).slice(0, 300) })));
+    try {
+        let attempts = 0;
+        const maxAttempts = 3;
+        let lastErr = null;
+        let docFacts = null;
+
+        while (attempts < maxAttempts) {
+            attempts++;
+            if (!s || s.destroyed || s.userDisconnected || s.restartTimer || s.gen !== currentGen) {
+                return;
+            }
+            if (!s.client || !s.client.pupPage || s.client.pupPage.isClosed()) {
+                console.warn(`⚠️ [user ${userId}] WhatsApp page closed during navigation — scheduling restart.`);
+                tracker.log('NAV_CONFIRMED_FAILURE', `url="${url || ''}" reason="page_closed"`);
+                s.isConnected = false;
+                clearTimers(s);
+                s.restartSchedulingPromise = scheduleRestart(userId, 2000);
+                s.restartSchedulingPromise.catch(err => console.error(JSON.stringify({ event: 'WA_RESTART_SCHEDULE_FAILED', userId, message: String(err?.message || err).slice(0, 300) })));
+                return;
+            }
+
+            let evalTimeoutHandle = null;
+            try {
+                docFacts = await Promise.race([
+                    s.client.pupPage.evaluate(() => {
+                        return {
+                            docToken: window.__rcDocToken || null,
+                            timeOrigin: window.performance?.timeOrigin || 0,
+                            readyState: document.readyState,
+                            hasStore: Boolean(window.Store && (window.Store.AppState || window.Store.Chat)),
+                            socketConnected: window.require?.('WAWebSocketModel')?.Socket?.state === 'CONNECTED'
+                        };
+                    }),
+                    new Promise((_, rej) => {
+                        evalTimeoutHandle = setTimeout(() => rej(new Error('nav eval timeout')), 3000);
+                    })
+                ]);
+                lastErr = null;
+                break;
+            } catch (evalErr) {
+                lastErr = evalErr;
+                const msg = evalErr.message || '';
+                if (msg.includes('Execution context') || msg.includes('nav eval timeout')) {
+                    await new Promise(r => setTimeout(r, 600));
+                    continue;
+                }
+                if (msg.includes('Target closed') || msg.includes('Session closed')) {
+                    break;
+                }
+                await new Promise(r => setTimeout(r, 600));
+            } finally {
+                if (evalTimeoutHandle) clearTimeout(evalTimeoutHandle);
+            }
+        }
+
+        if (s.gen !== currentGen || s.destroyed || s.userDisconnected || s.restartTimer) {
+            return;
+        }
+
+        if (!docFacts) {
+            console.warn(`⚠️ [user ${userId}] WhatsApp navigation verification failed (${lastErr?.message}) — scheduling restart.`);
+            tracker.log('NAV_CONFIRMED_FAILURE', `url="${url || ''}" error="${(lastErr?.message || 'eval_failed').slice(0, 150)}"`);
+            s.isConnected = false;
+            clearTimers(s);
+            s.restartSchedulingPromise = scheduleRestart(userId, 2000);
+            s.restartSchedulingPromise.catch(err => console.error(JSON.stringify({ event: 'WA_RESTART_SCHEDULE_FAILED', userId, message: String(err?.message || err).slice(0, 300) })));
+            return;
+        }
+
+        const isSameDocToken = Boolean(s.docToken && docFacts.docToken && s.docToken === docFacts.docToken);
+        const isSameTimeOrigin = Boolean(s.docTimeOrigin && docFacts.timeOrigin && Math.abs(s.docTimeOrigin - docFacts.timeOrigin) < 2);
+
+        let clientState = null;
+        let stateTimeoutHandle = null;
+        try {
+            clientState = await Promise.race([
+                s.client.getState(),
+                new Promise((_, rej) => {
+                    stateTimeoutHandle = setTimeout(() => rej(new Error('timeout')), 5000);
+                })
+            ]);
+        } catch (_) {
+        } finally {
+            if (stateTimeoutHandle) clearTimeout(stateTimeoutHandle);
+        }
+
+        const isHealthy = docFacts.socketConnected || clientState === 'CONNECTED';
+
+        if (isSameDocToken || isSameTimeOrigin || isHealthy) {
+            // Benign SPA navigation (history.pushState, replaceState, route switch)
+            if (!s.docToken && docFacts.docToken) s.docToken = docFacts.docToken;
+            if (!s.docTimeOrigin && docFacts.timeOrigin) s.docTimeOrigin = docFacts.timeOrigin;
+            tracker.log('NAV_BENIGN_SPA', `url="${url || ''}" docMatch=${Boolean(isSameDocToken || isSameTimeOrigin)} state="${clientState || (docFacts.socketConnected ? 'CONNECTED' : 'unknown')}"`);
+            return;
+        }
+
+        // Genuine document reload or replacement detected
+        console.warn(`🔄 [user ${userId}] WhatsApp Web genuine document reload detected (tokenMatch=${Boolean(isSameDocToken)}, hasStore=${docFacts.hasStore}) — scheduling clean restart.`);
+        tracker.log('NAV_RELOAD_DETECTED', `url="${url || ''}" tokenMatch=${Boolean(isSameDocToken)} hasStore=${docFacts.hasStore} socketConnected=${docFacts.socketConnected}`);
+        s.isConnected = false;
+        clearTimers(s);
+        s.restartSchedulingPromise = scheduleRestart(userId, 2000);
+        s.restartSchedulingPromise.catch(err => console.error(JSON.stringify({ event: 'WA_RESTART_SCHEDULE_FAILED', userId, message: String(err?.message || err).slice(0, 300) })));
+    } finally {
+        s.isVerifyingNavigation = false;
+    }
 }
 
 function authDataPath(userId) {
@@ -168,6 +274,10 @@ function newSessionState() {
         staleConnectedSince: null,
         lastLiveStateCheck: 0,
         isCheckingLiveState: false,
+        docToken: null,
+        docTimeOrigin: null,
+        isVerifyingNavigation: false,
+        isCheckingKeepAlive: false,
         upstreamRateLimitedAt: null,
         upstreamRetryAfterMs: 0,
         upstreamRateLimitedUntil: 0,
@@ -813,8 +923,8 @@ async function initWhatsAppClient(userId, options = {}) {
     clearStaleLocks(userId);
 
     try {
-        const onNav = (navUrl) => {
-            if (gen === s.gen) handlePageNavigation(userId, s, navUrl);
+        const onNav = (navUrl, frame) => {
+            if (gen === s.gen) handlePageNavigation(userId, s, navUrl, frame);
         };
         const onResponse = (details) => {
             if (gen === s.gen && details.status === 429 && isWhatsAppHost(details.host)) {
@@ -1044,6 +1154,22 @@ function attachHandlers(userId, s, client, gen) {
         } catch (_) {}
 
         try {
+            if (client.pupPage && !client.pupPage.isClosed()) {
+                const docFacts = await client.pupPage.evaluate(() => {
+                    if (!window.__rcDocToken) {
+                        window.__rcDocToken = 'rc_' + Date.now() + '_' + Math.random().toString(36).slice(2);
+                    }
+                    return {
+                        token: window.__rcDocToken,
+                        timeOrigin: window.performance?.timeOrigin || 0
+                    };
+                });
+                s.docToken = docFacts.token;
+                s.docTimeOrigin = docFacts.timeOrigin;
+            }
+        } catch (_) {}
+
+        try {
             broadcastSSE(userId, { type: 'ready', phone: client.info?.wid?.user || 'unknown' });
         } catch (e) {}
 
@@ -1053,16 +1179,24 @@ function attachHandlers(userId, s, client, gen) {
         s.staleConnectedSince = null;
         s.keepAliveTimer = setInterval(async () => {
             if (!isCurrent()) return;
+            if (s.isCheckingKeepAlive) return;
+            s.isCheckingKeepAlive = true;
+
+            let timeoutHandle = null;
             try {
                 const state = await Promise.race([
                     client.getState(),
-                    new Promise((_, rej) => setTimeout(() => rej(new Error('getState timeout')), 5000))
+                    new Promise((_, rej) => {
+                        timeoutHandle = setTimeout(() => rej(new Error('getState timeout')), 10000);
+                    })
                 ]);
+                if (!isCurrent()) return;
+
                 if (state && state !== 'CONNECTED') {
                     if (!s.staleConnectedSince) s.staleConnectedSince = Date.now();
                     s.nonConnectedCount = (s.nonConnectedCount || 0) + 1;
-                    if (s.nonConnectedCount >= 2 || (Date.now() - s.staleConnectedSince >= 35000)) {
-                        console.warn(`⚠️ [user ${userId}] WhatsApp state has been ${state} for >=35s — scheduling reconnect.`);
+                    if (s.nonConnectedCount >= 4 || (Date.now() - s.staleConnectedSince >= 60000)) {
+                        console.warn(`⚠️ [user ${userId}] WhatsApp state has been ${state} for >=60s — scheduling reconnect.`);
                         s.nonConnectedCount = 0;
                         s.staleConnectedSince = null;
                         s.isConnected = false;
@@ -1074,22 +1208,20 @@ function attachHandlers(userId, s, client, gen) {
                     s.transientKeepAliveFailures = 0;
                 }
             } catch (e) {
+                if (!isCurrent()) return;
                 const msg = e.message || '';
-                const isTransient = msg.includes('Execution context') ||
-                                    msg.includes('Target closed') ||
-                                    msg.includes('timeout') ||
-                                    msg.includes('detached Frame') ||
-                                    msg.includes('Protocol error') ||
-                                    msg.includes('Session closed');
                 if (!s.staleConnectedSince) s.staleConnectedSince = Date.now();
                 s.transientKeepAliveFailures = (s.transientKeepAliveFailures || 0) + 1;
-                if (s.transientKeepAliveFailures >= 2 || (Date.now() - s.staleConnectedSince >= 35000)) {
+                if (s.transientKeepAliveFailures >= 4 || (Date.now() - s.staleConnectedSince >= 60000)) {
                     s.transientKeepAliveFailures = 0;
                     s.staleConnectedSince = null;
                     s.isConnected = false;
-                    console.warn(`⚠️ [user ${userId}] Keep-alive failed >=35s (${msg.split('\n')[0]}) — reconnecting.`);
+                    console.warn(`⚠️ [user ${userId}] Keep-alive failed >=60s (${msg.split('\n')[0]}) — reconnecting.`);
                     await scheduleRestart(userId, 5000);
                 }
+            } finally {
+                if (timeoutHandle) clearTimeout(timeoutHandle);
+                s.isCheckingKeepAlive = false;
             }
         }, 15000);
         s.keepAliveTimer.unref?.();
@@ -1621,9 +1753,12 @@ function getStatus(userId) {
         const now = Date.now();
         if (now - (s.lastLiveStateCheck || 0) > 10000) {
             s.isCheckingLiveState = true;
+            let timeoutHandle = null;
             Promise.race([
                 s.client.getState(),
-                new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 2000))
+                new Promise((_, rej) => {
+                    timeoutHandle = setTimeout(() => rej(new Error('timeout')), 5000);
+                })
             ]).then(liveState => {
                 s.lastLiveStateCheck = Date.now();
                 if (liveState && liveState !== 'CONNECTED') {
@@ -1635,13 +1770,14 @@ function getStatus(userId) {
                 s.lastLiveStateCheck = Date.now();
                 if (!s.staleConnectedSince) s.staleConnectedSince = Date.now();
             }).finally(() => {
+                if (timeoutHandle) clearTimeout(timeoutHandle);
                 s.isCheckingLiveState = false;
             });
         }
     }
 
     let isEffectivelyConnected = s.isConnected;
-    if (s.isConnected && s.staleConnectedSince && (Date.now() - s.staleConnectedSince >= 35000)) {
+    if (s.isConnected && s.staleConnectedSince && (Date.now() - s.staleConnectedSince >= 60000)) {
         isEffectivelyConnected = false;
     }
 
