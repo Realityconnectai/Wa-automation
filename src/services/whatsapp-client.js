@@ -105,7 +105,8 @@ function handlePageNavigation(userId, s, url) {
 
     s.isConnected = false;
     clearTimers(s);
-    scheduleRestart(userId, 2000);
+    s.restartSchedulingPromise = scheduleRestart(userId, 2000);
+    s.restartSchedulingPromise.catch(err => console.error(JSON.stringify({ event: 'WA_RESTART_SCHEDULE_FAILED', userId, message: String(err?.message || err).slice(0, 300) })));
 }
 
 function authDataPath(userId) {
@@ -126,7 +127,10 @@ function newSessionState() {
         watchdogTimer: null,
         hibernationTimer: null,
         initWatchdog: null,
+        cooldownRecoveryTimer: null,
         isInitializing: false,
+        isQueuedForInit: false,
+        gen: 0,
         restartTimer: null,
         crashCount: 0,
         lastCrashTime: Date.now(),
@@ -143,7 +147,18 @@ function newSessionState() {
         qrTimeout: null,
         staleConnectedSince: null,
         lastLiveStateCheck: 0,
-        isCheckingLiveState: false
+        isCheckingLiveState: false,
+        upstreamRateLimitedAt: null,
+        upstreamRetryAfterMs: 0,
+        upstreamRateLimitedUntil: 0,
+        manualRateLimitAttemptAt: null,
+        reliabilityStateLoaded: false,
+        reliabilityWriteVersion: 0,
+        reliabilityWriteChain: Promise.resolve(),
+        // These promises make asynchronous lifecycle work observable without
+        // making callers assume persistence is synchronous.
+        readyPersistencePromise: Promise.resolve(),
+        restartSchedulingPromise: Promise.resolve()
     };
 }
 
@@ -244,6 +259,7 @@ function clearTimers(s) {
     if (s.restartTimer)     { clearTimeout(s.restartTimer);     s.restartTimer     = null; tracker?.logTimer('restartTimer', 'cleared'); }
     if (s.hibernationTimer) { clearTimeout(s.hibernationTimer); s.hibernationTimer = null; tracker?.logTimer('hibernation', 'cleared'); }
     if (s.initWatchdog)     { clearTimeout(s.initWatchdog);     s.initWatchdog     = null; tracker?.logTimer('initWatchdog', 'cleared'); }
+    if (s.cooldownRecoveryTimer) { clearTimeout(s.cooldownRecoveryTimer); s.cooldownRecoveryTimer = null; tracker?.logTimer('cooldownRecoveryTimer', 'cleared'); }
     if (s.qrTimeout)        { clearTimeout(s.qrTimeout);        s.qrTimeout        = null; tracker?.logTimer('qrTimeout', 'cleared'); }
 }
 
@@ -303,10 +319,13 @@ async function safeDestroyClient(s) {
     try { c.removeAllListeners(); } catch (e) { /* non-fatal */ }
 
     let destroyedCleanly = false;
+    let destroyTimeout;
     try {
         await Promise.race([
-            c.destroy(),
-            new Promise((_, rej) => setTimeout(() => rej(new Error('destroy timeout')), 4000))
+            Promise.resolve().then(() => c.destroy()),
+            new Promise((_, rej) => {
+                destroyTimeout = setTimeout(() => rej(new Error('destroy timeout')), 4000);
+            })
         ]);
         destroyedCleanly = true;
     } catch (e) {
@@ -316,6 +335,8 @@ async function safeDestroyClient(s) {
                 await c.pupBrowser.close().catch(() => {});
             }
         } catch (_) {}
+    } finally {
+        if (destroyTimeout !== undefined) clearTimeout(destroyTimeout);
     }
 
     if (pid && (!destroyedCleanly || process.platform === 'win32')) {
@@ -335,22 +356,106 @@ async function safeDestroyClient(s) {
  * resilience when the cause needs a human.
  */
 const MAX_CRASHES_BEFORE_GIVING_UP = 10;
+const MAX_RESTART_DELAY_MS = 15 * 60 * 1000;
+const UPSTREAM_RATE_LIMIT_COOLDOWN_MS = 30 * 60 * 1000;
 
-function scheduleRestart(userId, baseDelayMs = 8000) {
+function isWhatsAppHost(host) {
+    const normalized = String(host || '').toLowerCase().split(':')[0];
+    return normalized === 'whatsapp.com' || normalized.endsWith('.whatsapp.com');
+}
+
+function parseRetryAfterMs(value, now = Date.now()) {
+    if (!value) return 0;
+    const seconds = Number(value);
+    if (Number.isFinite(seconds) && seconds >= 0) return Math.round(seconds * 1000);
+    const dateMs = Date.parse(value);
+    return Number.isFinite(dateMs) ? Math.max(0, dateMs - now) : 0;
+}
+
+function hasActiveUpstreamRateLimit(s, now = Date.now()) {
+    return Boolean(
+        (s?.upstreamRateLimitedUntil && s.upstreamRateLimitedUntil > now) ||
+        (s?.upstreamRateLimitedAt && now - s.upstreamRateLimitedAt < UPSTREAM_RATE_LIMIT_COOLDOWN_MS)
+    );
+}
+
+function recordUpstreamRateLimit(s, details) {
+    const now = Date.now();
+    s.upstreamRateLimitedAt = now;
+    s.upstreamRetryAfterMs = parseRetryAfterMs(details.retryAfter, now);
+    s.upstreamRateLimitedUntil = Math.max(
+        s.upstreamRateLimitedUntil || 0,
+        now + UPSTREAM_RATE_LIMIT_COOLDOWN_MS,
+        now + s.upstreamRetryAfterMs
+    );
+}
+
+async function hydrateReliabilityState(userId, s) {
+    try {
+        const [rateLimitedUntil, crashCount] = await Promise.all([
+            getSetting(userId, 'upstream_rate_limited_until'),
+            getSetting(userId, 'wa_crash_count')
+        ]);
+        const until = Number(rateLimitedUntil);
+        if (Number.isFinite(until) && until > 0) {
+            s.upstreamRateLimitedUntil = until;
+            if (until > Date.now()) s.upstreamRateLimitedAt = until - UPSTREAM_RATE_LIMIT_COOLDOWN_MS;
+        }
+        const persistedCrashCount = Number(crashCount);
+        if (Number.isSafeInteger(persistedCrashCount) && persistedCrashCount >= 0) {
+            s.crashCount = Math.max(s.crashCount, persistedCrashCount);
+        }
+        s.reliabilityStateLoaded = true;
+        return true;
+    } catch (err) {
+        s.reliabilityStateLoaded = false;
+        s.lastError = 'WhatsApp reliability state could not be loaded. Automatic connection is deferred.';
+        console.error(JSON.stringify({ event: 'WA_RELIABILITY_READ_FAILED', userId, message: String(err?.message || err).slice(0, 300) }));
+        broadcastSSE(userId, { type: 'error', data: s.lastError });
+        return false;
+    }
+}
+
+function persistReliabilityState(userId, s, reason, { allowDestroyed = false } = {}) {
+    const version = ++s.reliabilityWriteVersion;
+    const crashCount = s.crashCount;
+    const rateLimitedUntil = s.upstreamRateLimitedUntil > Date.now() ? s.upstreamRateLimitedUntil : 0;
+    s.reliabilityWriteChain = s.reliabilityWriteChain.catch(() => {}).then(async () => {
+        if (version !== s.reliabilityWriteVersion || (s.destroyed && !allowDestroyed)) return false;
+        try {
+            await setSetting(userId, 'wa_crash_count', String(crashCount));
+            if (version !== s.reliabilityWriteVersion || (s.destroyed && !allowDestroyed)) return false;
+            await setSetting(userId, 'upstream_rate_limited_until', String(rateLimitedUntil));
+            return true;
+        } catch (err) {
+            s.reliabilityStateLoaded = false;
+            s.lastError = 'WhatsApp reliability state could not be saved. Automatic connection is deferred.';
+            console.error(JSON.stringify({ event: 'WA_RELIABILITY_WRITE_FAILED', userId, reason, message: String(err?.message || err).slice(0, 300) }));
+            clearTimers(s);
+            broadcastSSE(userId, { type: 'error', data: s.lastError });
+            return false;
+        }
+    });
+    return s.reliabilityWriteChain;
+}
+
+async function scheduleRestart(userId, baseDelayMs = 8000, failureClass = null) {
     const s = getSession(userId);
     if (s.destroyed || s.userDisconnected) return; // deliberately torn down or disconnected; do not resurrect
+    if (!s.reliabilityStateLoaded) {
+        console.error(JSON.stringify({ event: 'WA_RESTART_DEFERRED_RELIABILITY_STATE_UNAVAILABLE', userId }));
+        return;
+    }
     clearTimers(s);
     s.isConnected    = false;
     s.isInitializing = false;
 
-    const now = Date.now();
-    // A crash long after the last one is a fresh incident, not an escalation.
-    if (now - s.lastCrashTime < 5 * 60 * 1000) {
-        s.crashCount++;
-    } else {
-        s.crashCount = 1;
-    }
-    s.lastCrashTime = now;
+    s.crashCount++;
+    s.lastCrashTime = Date.now();
+    // Persist before the circuit-breaker return so a container restart cannot
+    // turn failure #11 back into a fresh attempt.
+    const reliabilitySaved = await persistReliabilityState(userId, s, 'restart');
+    if (!reliabilitySaved || s.destroyed || s.userDisconnected) return;
 
     if (s.crashCount > MAX_CRASHES_BEFORE_GIVING_UP) {
         s.lastError = `Stopped reconnecting after ${s.crashCount - 1} consecutive failures.`;
@@ -362,27 +467,68 @@ function scheduleRestart(userId, baseDelayMs = 8000) {
         return;
     }
 
-    // 8s, 16s, 32s, … capped at 5 minutes, with jitter so many sessions
-    // failing together (a WhatsApp-side outage) don't retry in lockstep and
-    // hammer both WhatsApp and this server at the same instant.
-    const capped = Math.min(baseDelayMs * Math.pow(2, s.crashCount - 1), 5 * 60 * 1000);
-    const backoff = Math.round(capped * (0.75 + Math.random() * 0.5));
-    console.log(`🔄 [user ${userId}] Scheduling WhatsApp restart in ${(backoff / 1000).toFixed(0)}s (failure #${s.crashCount})...`);
+    // At least 60s, then doubles per failure and caps at 15 minutes. Jitter
+    // is applied before the cap so it cannot push a retry past the ceiling.
+    // This prevents a WhatsApp-side outage from making sessions retry in
+    // lockstep and hammer both WhatsApp and this server at the same instant.
+    const base = Math.max(baseDelayMs, 60000);
+    const backoff = Math.min(Math.round(base * Math.pow(2, s.crashCount - 1) * (0.75 + Math.random() * 0.5)), MAX_RESTART_DELAY_MS);
+    const rateLimited = failureClass === 'upstream_rate_limited' || hasActiveUpstreamRateLimit(s);
+    if (rateLimited) {
+        s.upstreamRateLimitedUntil = Math.max(
+            s.upstreamRateLimitedUntil || 0,
+            Date.now() + UPSTREAM_RATE_LIMIT_COOLDOWN_MS,
+            Date.now() + (s.upstreamRetryAfterMs || 0)
+        );
+    }
+    const rateLimitSaved = await persistReliabilityState(userId, s, 'rate_limited_restart');
+    if (!rateLimitSaved || s.destroyed || s.userDisconnected) return;
+    const delay = rateLimited
+        ? Math.max(backoff, s.upstreamRetryAfterMs || 0, UPSTREAM_RATE_LIMIT_COOLDOWN_MS)
+        : backoff;
+    console.log(`🔄 [user ${userId}] Scheduling WhatsApp restart in ${(delay / 1000).toFixed(0)}s (failure #${s.crashCount})...`);
 
     const tracker = getLinkingTracker(userId);
-    tracker.logTimer('restartTimer', 'armed', `${backoff}ms`);
+    tracker.logTimer('restartTimer', 'armed', `${delay}ms class=${rateLimited ? 'upstream_rate_limited' : 'generic'}`);
 
     broadcastSSE(userId, { type: 'disconnected' });
+    if (rateLimited) {
+        broadcastSSE(userId, {
+            type: 'rate_limited',
+            data: 'WhatsApp is temporarily rate limiting this server. A retry has been scheduled.'
+        });
+    }
 
     s.restartTimer = setTimeout(async () => {
         s.restartTimer = null;
         tracker.logTimer('restartTimer', 'fired');
-        if (s.destroyed) return;
+        if (s.destroyed || s.userDisconnected) return;
         await safeDestroyClient(s);
+        if (s.destroyed || s.userDisconnected) return;
         s.isInitializing = false;
         await initWhatsAppClient(userId);
-    }, backoff);
+    }, delay);
     s.restartTimer.unref?.();
+}
+
+function scheduleCooldownRecovery(userId, until) {
+    const s = getSession(userId);
+    if (s.destroyed || s.userDisconnected || !s.reliabilityStateLoaded || s.cooldownRecoveryTimer) return;
+    const delay = Math.max(0, Number(until) - Date.now());
+    s.upstreamRateLimitedUntil = Number(until);
+    const tracker = getLinkingTracker(userId);
+    tracker.logTimer('cooldownRecoveryTimer', 'armed', `${delay}ms`);
+    s.cooldownRecoveryTimer = setTimeout(async () => {
+        s.cooldownRecoveryTimer = null;
+        tracker.logTimer('cooldownRecoveryTimer', 'fired');
+        if (s.destroyed || s.userDisconnected) return;
+        try {
+            await initWhatsAppClient(userId);
+        } catch (err) {
+            console.error(JSON.stringify({ event: 'WA_COOLDOWN_RECOVERY_FAILED', userId, message: String(err?.message || err).slice(0, 300) }));
+        }
+    }, delay);
+    s.cooldownRecoveryTimer.unref?.();
 }
 
 // ─── Initialization Queue ───────────────────────────────────────
@@ -393,22 +539,27 @@ async function processInitQueue() {
     if (isInitializingAnyClient || initQueue.length === 0) return;
     isInitializingAnyClient = true;
 
-    const { userId, client } = initQueue.shift();
+    const { userId, client, gen } = initQueue.shift();
     const s = getSession(userId, false);
     const tracker = getLinkingTracker(userId);
     tracker.log('QUEUE_DISPATCHED');
 
-    if (!s || s.destroyed || !s.client) {
+    if (!s || s.gen !== gen || s.destroyed || s.userDisconnected || s.client !== client) {
+        if (s && s.gen === gen) s.isQueuedForInit = false;
         isInitializingAnyClient = false;
         setTimeout(processInitQueue, 100);
         return;
     }
+    s.isQueuedForInit = false;
 
     console.log(`⏳ [user ${userId}] Initializing WhatsApp Web client (from queue)...`);
+    let initializeTimeout;
     try {
         await Promise.race([
-            client.initialize(),
-            new Promise((_, rej) => setTimeout(() => rej(new Error('client.initialize timed out after 90s')), 90000))
+            Promise.resolve().then(() => client.initialize()),
+            new Promise((_, rej) => {
+                initializeTimeout = setTimeout(() => rej(new Error('client.initialize timed out after 90s')), 90000);
+            })
         ]);
         try {
             if (client.pupBrowser?.process()?.pid) {
@@ -416,15 +567,21 @@ async function processInitQueue() {
             }
         } catch (_) {}
     } catch (err) {
+        if (s.gen !== gen) return;
         const msg = err && err.message ? err.message : String(err);
         console.error(`❌ [user ${userId}] client.initialize() error:`, msg);
         s.isInitializing = false;
-        s.lastError = `WhatsApp launch error: ${msg.split('\n')[0]}`;
+        const failureClass = hasActiveUpstreamRateLimit(s) ? 'upstream_rate_limited' : 'generic';
+        s.lastError = failureClass === 'upstream_rate_limited'
+            ? 'WhatsApp is temporarily rate limiting this server. A retry has been scheduled.'
+            : `WhatsApp launch error: ${msg.split('\n')[0]}`;
         await safeDestroyClient(s);
+        if (s.gen !== gen || s.destroyed || s.userDisconnected) return;
         clearStaleLocks(userId);
         broadcastSSE(userId, { type: 'error', data: s.lastError });
-        scheduleRestart(userId, 12000);
+        await scheduleRestart(userId, 12000, failureClass);
     } finally {
+        if (initializeTimeout !== undefined) clearTimeout(initializeTimeout);
         isInitializingAnyClient = false;
         // Wait 3 seconds before allowing the next client to initialize.
         setTimeout(processInitQueue, 3000); 
@@ -481,10 +638,11 @@ async function initWhatsAppClient(userId, options = {}) {
     }
 
     const s = getSession(userId);
+    let manualCooldownMessage = null;
     s.destroyed = false;
     s.userDisconnected = false;
 
-    if (s.isInitializing) {
+    if (s.isInitializing || s.isQueuedForInit || initQueue.some(item => item.userId === userId)) {
         if (!s.currentQR && s.startedAt && Date.now() - s.startedAt > 90000) {
             console.warn(`⚠️ [user ${userId}] WhatsApp initialization stalled for >90s — resetting and re-initializing.`);
             s.isInitializing = false;
@@ -507,6 +665,62 @@ async function initWhatsAppClient(userId, options = {}) {
     // Atomically claim initializing state before any async await to prevent double-connect race
     s.isInitializing = true;
     s.startedAt = Date.now();
+    const gen = ++s.gen;
+
+    const reliabilityLoaded = await hydrateReliabilityState(userId, s);
+    if (gen !== s.gen || s.destroyed || s.userDisconnected) {
+        return { accepted: false, reason: 'WhatsApp initialization was cancelled.' };
+    }
+    if (!reliabilityLoaded) {
+        s.isInitializing = false;
+        return { accepted: false, code: 'WA_RELIABILITY_STATE_UNAVAILABLE', reason: s.lastError };
+    }
+
+    // A dashboard click is explicit user intent, but it never bypasses an
+    // active upstream cooldown.
+    if (options.manualConnect) {
+        const now = Date.now();
+        if (hasActiveUpstreamRateLimit(s, now)) {
+            s.isInitializing = false;
+            const retryAfterMs = Math.max(0, s.upstreamRateLimitedUntil - now);
+            scheduleCooldownRecovery(userId, s.upstreamRateLimitedUntil);
+            return {
+                accepted: false,
+                code: 'WA_RATE_LIMITED',
+                reason: 'WhatsApp is temporarily rate limiting this server. Try again after the cooldown.',
+                rateLimitedUntil: s.upstreamRateLimitedUntil,
+                retryAfterMs
+            };
+        } else {
+            s.upstreamRateLimitedAt = null;
+            s.upstreamRetryAfterMs = 0;
+            s.upstreamRateLimitedUntil = 0;
+            s.manualRateLimitAttemptAt = null;
+            const saved = await persistReliabilityState(userId, s, 'manual_connect_clear_expired_cooldown');
+            if (!saved) {
+                s.isInitializing = false;
+                return { accepted: false, code: 'WA_RELIABILITY_STATE_UNAVAILABLE', reason: s.lastError };
+            }
+        }
+        if (s.restartTimer) { clearTimeout(s.restartTimer); s.restartTimer = null; }
+        s.crashCount = 0;
+        const saved = await persistReliabilityState(userId, s, 'manual_connect_reset');
+        if (!saved) {
+            s.isInitializing = false;
+            return { accepted: false, code: 'WA_RELIABILITY_STATE_UNAVAILABLE', reason: s.lastError };
+        }
+    } else if (hasActiveUpstreamRateLimit(s)) {
+        s.isInitializing = false;
+        s.lastError = 'WhatsApp is temporarily rate limiting this server. A retry is scheduled after the cooldown.';
+        console.warn(`ℹ️ [user ${userId}] Skipping WhatsApp initialization until ${new Date(s.upstreamRateLimitedUntil).toISOString()} due to upstream rate limiting.`);
+        broadcastSSE(userId, { type: 'rate_limited', data: s.lastError, until: s.upstreamRateLimitedUntil });
+        scheduleCooldownRecovery(userId, s.upstreamRateLimitedUntil);
+        return { accepted: false, reason: s.lastError, rateLimitedUntil: s.upstreamRateLimitedUntil };
+    } else if (s.crashCount > MAX_CRASHES_BEFORE_GIVING_UP) {
+        s.isInitializing = false;
+        s.lastError = `Stopped reconnecting after ${MAX_CRASHES_BEFORE_GIVING_UP} consecutive failures. Reconnect manually from the dashboard.`;
+        return { accepted: false, reason: s.lastError };
+    }
 
     try {
         const { getUserById } = require('./database');
@@ -520,6 +734,10 @@ async function initWhatsAppClient(userId, options = {}) {
         // Non-fatal if DB not loaded (test harness)
     }
 
+    if (gen !== s.gen || s.destroyed || s.userDisconnected) {
+        return { accepted: false, reason: 'WhatsApp initialization was cancelled.' };
+    }
+
     if (!s.client && countActiveSessions() >= MAX_CONCURRENT_SESSIONS) {
         s.isInitializing = false;
         const reason = 'The server is at capacity for concurrent WhatsApp connections right now. Please try again shortly.';
@@ -529,7 +747,6 @@ async function initWhatsAppClient(userId, options = {}) {
     }
 
     s.lastError = null;
-    s.crashCount = 0;
     const tracker = getLinkingTracker(userId);
     tracker.reset();
     tracker.log('INIT_REQUESTED');
@@ -540,11 +757,20 @@ async function initWhatsAppClient(userId, options = {}) {
     });
 
     clearTimers(s);
-    try { await setSetting(userId, 'wa_user_disconnected', 'false'); } catch (_) {}
+    try {
+        await setSetting(userId, 'wa_user_disconnected', 'false');
+    } catch (err) {
+        s.isInitializing = false;
+        s.lastError = 'WhatsApp connection state could not be saved. Initialization was deferred.';
+        console.error(JSON.stringify({ event: 'WA_DISCONNECT_STATE_WRITE_FAILED', userId, message: String(err?.message || err).slice(0, 300) }));
+        broadcastSSE(userId, { type: 'error', data: s.lastError });
+        return { accepted: false, code: 'WA_RELIABILITY_STATE_UNAVAILABLE', reason: s.lastError };
+    }
 
     if (s.initWatchdog) { clearTimeout(s.initWatchdog); tracker.logTimer('initWatchdog', 'cleared'); }
     tracker.logTimer('initWatchdog', 'armed', '95s');
     s.initWatchdog = setTimeout(() => {
+        if (gen !== s.gen) return;
         s.initWatchdog = null;
         tracker.logTimer('initWatchdog', 'fired');
         if (s.isInitializing && !s.isConnected && !s.currentQR) {
@@ -567,25 +793,22 @@ async function initWhatsAppClient(userId, options = {}) {
     clearStaleLocks(userId);
 
     try {
-        const onNav = (navUrl) => handlePageNavigation(userId, s, navUrl);
+        const onNav = (navUrl) => {
+            if (gen === s.gen) handlePageNavigation(userId, s, navUrl);
+        };
+        const onResponse = (details) => {
+            if (gen === s.gen && details.status === 429 && isWhatsAppHost(details.host)) {
+                recordUpstreamRateLimit(s, details);
+            }
+        };
         s.client = new Client({
-            authStrategy: new InstrumentedLocalAuth({ dataPath: authDataPath(userId) }, tracker, onNav),
+            authStrategy: new InstrumentedLocalAuth({ dataPath: authDataPath(userId) }, tracker, onNav, onResponse),
             restartOnAuthFail: true,
             takeoverOnConflict: true,
             takeoverTimeoutMs: 0,
-            userAgent: process.env.WHATSAPP_USER_AGENT || 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36',
-            // A local cache (bundled with whatsapp-web.js, tested against the
-            // exact library version installed) instead of a hardcoded remote
-            // fetch: the previous config pinned an old WhatsApp Web build
-            // (2.2412.54) fetched from GitHub on every single connection
-            // attempt — a stale/deprecated version and an extra network
-            // dependency in the critical path of "show the QR code", and a
-            // real cause of the QR taking a long time (or never appearing)
-            // if that fetch is slow or GitHub is unreachable. Local cache
-            // reads whatever the last successful session already saved to
-            // .wwebjs_cache/, and transparently fetches live from
-            // web.whatsapp.com only when nothing cached matches — no GitHub
-            // dependency, no stale pin.
+            // Keep Chromium's genuine platform identity; whatsapp-web.js skips
+            // both its default UA argument and page-level override for false.
+            userAgent: false,
             webVersionCache: {
                 type: 'none'
             },
@@ -623,23 +846,25 @@ async function initWhatsAppClient(userId, options = {}) {
             }
         });
     } catch (err) {
+        if (gen !== s.gen) return { accepted: false, reason: 'A newer WhatsApp initialization replaced this request.' };
         const msg = err && err.message ? err.message : String(err);
         console.error(`❌ [user ${userId}] Failed to create WhatsApp client:`, msg);
         s.isInitializing = false;
         s.lastError = `Failed to create client: ${msg.split('\n')[0]}`;
-        scheduleRestart(userId, 10000);
+        await scheduleRestart(userId, 10000, hasActiveUpstreamRateLimit(s) ? 'upstream_rate_limited' : 'generic');
         return { accepted: true, starting: false };
     }
 
     const client = s.client;
-    attachHandlers(userId, s, client);
+    attachHandlers(userId, s, client, gen);
 
     console.log(`⏳ [user ${userId}] Added to WhatsApp initialization queue...`);
     tracker.log('QUEUE_WAIT', `queue_length=${initQueue.length + 1}`);
-    initQueue.push({ userId, client });
+    s.isQueuedForInit = true;
+    initQueue.push({ userId, client, gen });
     processInitQueue();
 
-    return { accepted: true, starting: true };
+    return { accepted: true, starting: true, message: manualCooldownMessage };
 }
 
 /**
@@ -679,11 +904,13 @@ function maskPhone(phone) {
     return `${s.slice(0, 4)}****${s.slice(-4)}`;
 }
 
-function attachHandlers(userId, s, client) {
+function attachHandlers(userId, s, client, gen) {
     const tracker = getLinkingTracker(userId);
+    const isCurrent = () => s.gen === gen && s.client === client;
 
     // ── QR ──────────────────────────────────────────────────
     client.on('qr', async (qr) => {
+        if (!isCurrent()) return;
         console.log(`📱 [user ${userId}] QR Code ready — open Settings → WhatsApp QR to scan.`);
         tracker.onQR(qr);
         s.isConnected = false;
@@ -693,6 +920,7 @@ function attachHandlers(userId, s, client) {
         if (!s.qrTimeout) {
             tracker.logTimer('qrTimeout', 'armed', '180s');
             s.qrTimeout = setTimeout(async () => {
+                if (!isCurrent()) return;
                 s.qrTimeout = null;
                 tracker.logTimer('qrTimeout', 'fired');
                 if (!s.isConnected && s.client) {
@@ -719,6 +947,7 @@ function attachHandlers(userId, s, client) {
 
     // ── Loading Screen & State Tracking ─────────────────────
     client.on('loading_screen', (percent, message) => {
+        if (!isCurrent()) return;
         console.log(`⏳ [user ${userId}] WhatsApp Loading: ${percent}% — ${message || 'syncing'}`);
         tracker.log('LOADING_SCREEN', `percent=${percent}% message="${message || 'syncing'}"`);
         if (s.qrTimeout) {
@@ -735,6 +964,7 @@ function attachHandlers(userId, s, client) {
     });
 
     client.on('change_state', (state) => {
+        if (!isCurrent()) return;
         console.log(`🔄 [user ${userId}] WhatsApp State: ${state}`);
         tracker.log('CHANGE_STATE', `state=${state}`);
         broadcastSSE(userId, { type: 'change_state', state });
@@ -742,6 +972,7 @@ function attachHandlers(userId, s, client) {
 
     // ── Auth ────────────────────────────────────────────────
     client.on('authenticated', () => {
+        if (!isCurrent()) return;
         console.log(`✅ [user ${userId}] WhatsApp Authenticated!`);
         tracker.log('AUTHENTICATED');
         s.currentQR = null;
@@ -752,7 +983,8 @@ function attachHandlers(userId, s, client) {
     });
 
     // ── Ready ───────────────────────────────────────
-    client.on('ready', () => {
+    client.on('ready', async () => {
+        if (!isCurrent()) return;
         if (s.isConnected) return;
         console.log(`✅ [user ${userId}] WhatsApp Client is READY!`);
         tracker.onReady(client.info?.wid?.user || 'unknown');
@@ -761,10 +993,18 @@ function attachHandlers(userId, s, client) {
         s.isHibernated   = false;
         s.currentQR      = null;
         s.crashCount     = 0;
+        s.upstreamRateLimitedAt = null;
+        s.upstreamRetryAfterMs = 0;
+        s.upstreamRateLimitedUntil = 0;
         s.lastError      = null;
         s.lastActivityAt = Date.now();
         s.transientKeepAliveFailures = 0;
         s.nonConnectedCount = 0;
+        s.readyPersistencePromise = persistReliabilityState(userId, s, 'ready');
+        const reliabilitySaved = await s.readyPersistencePromise;
+        if (!reliabilitySaved) {
+            broadcastSSE(userId, { type: 'error', data: s.lastError });
+        }
         if (s.initWatchdog) { clearTimeout(s.initWatchdog); s.initWatchdog = null; tracker.logTimer('initWatchdog', 'cleared'); }
         if (s.qrTimeout) { clearTimeout(s.qrTimeout); s.qrTimeout = null; tracker.logTimer('qrTimeout', 'cleared'); }
 
@@ -783,6 +1023,7 @@ function attachHandlers(userId, s, client) {
         tracker.logTimer('keepAlive', 'armed', '15s');
         s.staleConnectedSince = null;
         s.keepAliveTimer = setInterval(async () => {
+            if (!isCurrent()) return;
             try {
                 const state = await Promise.race([
                     client.getState(),
@@ -796,7 +1037,7 @@ function attachHandlers(userId, s, client) {
                         s.nonConnectedCount = 0;
                         s.staleConnectedSince = null;
                         s.isConnected = false;
-                        scheduleRestart(userId, 5000);
+                        await scheduleRestart(userId, 5000);
                     }
                 } else if (state === 'CONNECTED') {
                     s.nonConnectedCount = 0;
@@ -818,7 +1059,7 @@ function attachHandlers(userId, s, client) {
                     s.staleConnectedSince = null;
                     s.isConnected = false;
                     console.warn(`⚠️ [user ${userId}] Keep-alive failed >=35s (${msg.split('\n')[0]}) — reconnecting.`);
-                    scheduleRestart(userId, 5000);
+                    await scheduleRestart(userId, 5000);
                 }
             }
         }, 15000);
@@ -826,13 +1067,14 @@ function attachHandlers(userId, s, client) {
 
         tracker.logTimer('watchdog', 'armed', '90s');
         s.watchdogTimer = setInterval(() => {
+            if (!isCurrent()) return;
             if (s.currentQR || s.isInitializing || s.restartTimer || s.destroyed || s.userDisconnected) {
                 return;
             }
             if (!s.isConnected) {
                 console.warn(`🐕 [user ${userId}] Watchdog: not connected and not restarting — triggering restart.`);
                 tracker.logTimer('watchdog', 'fired');
-                scheduleRestart(userId, 5000);
+                scheduleRestart(userId, 5000).catch(err => console.error(JSON.stringify({ event: 'WA_WATCHDOG_RESTART_FAILED', userId, message: String(err?.message || err).slice(0, 300) })));
             }
         }, 90000);
         s.watchdogTimer.unref?.();
@@ -840,6 +1082,7 @@ function attachHandlers(userId, s, client) {
 
     // ── Auth failure ─────────────────────────────────────────
     client.on('auth_failure', async msg => {
+        if (!isCurrent()) return;
         console.error(`❌ [user ${userId}] WhatsApp Auth failure:`, msg);
         tracker.log('AUTH_FAILURE', `msg="${msg}"`);
         s.isConnected    = false;
@@ -858,6 +1101,7 @@ function attachHandlers(userId, s, client) {
 
     // ── Disconnected ─────────────────────────────────────────
     client.on('disconnected', async (reason) => {
+        if (!isCurrent()) return;
         console.log(`❌ [user ${userId}] WhatsApp disconnected:`, reason);
         tracker.log('DISCONNECTED', `reason="${reason}"`);
         s.isConnected    = false;
@@ -884,12 +1128,14 @@ function attachHandlers(userId, s, client) {
             // NEVER wipe auth!
             s.lastError = `Disconnected (${reason || 'transient'})`;
             broadcastSSE(userId, { type: 'reconnecting', reason, error: s.lastError });
-            scheduleRestart(userId, 8000);
+            s.restartSchedulingPromise = scheduleRestart(userId, 8000);
+            await s.restartSchedulingPromise;
         }
     });
 
     // ── Client error (Puppeteer level) ───────────────────────
     client.on('error', (err) => {
+        if (!isCurrent()) return;
         const msg = err?.message || String(err);
         const ignorable = ['Target closed', 'Session closed', 'Execution context', 'Protocol error'];
         if (ignorable.some(s2 => msg.includes(s2))) return;
@@ -898,6 +1144,7 @@ function attachHandlers(userId, s, client) {
 
     // ── Raw message create event (diagnostics & logging) ─────
     client.on('message_create', (msg) => {
+        if (!isCurrent()) return;
         try {
             const msgId = msg?.id?._serialized || null;
             const rawFrom = String(msg?.from || '');
@@ -918,6 +1165,7 @@ function attachHandlers(userId, s, client) {
 
     // ── Incoming message ─────────────────────────────────────
     client.on('message', async msg => {
+        if (!isCurrent()) return;
         try {
             const msgId = msg.id?._serialized || null;
             const rawFrom = String(msg.from || '');
@@ -1076,6 +1324,7 @@ function attachHandlers(userId, s, client) {
     // delivery from an offline device). The SQL in updateMessageAckStatus
     // enforces this with a rank comparison.
     client.on('message_ack', async (msg, ack) => {
+        if (!isCurrent()) return;
         try {
             const waId = msg?.id?._serialized;
             const rawTo = String(msg?.to || '');
@@ -1102,21 +1351,34 @@ function attachHandlers(userId, s, client) {
  * exact reason a suspended account could previously reconnect itself
  * seconds after being cut off.
  */
-async function destroyClientForUser(userId, { wipeAuth = false } = {}) {
+async function destroyClientForUser(userId, { wipeAuth = false, markUserDisconnected = true } = {}) {
     userId = Number(userId);
     const s = getSession(userId, false);
     if (!s) return;
+    s.gen++;
     s.destroyed = true;
     s.userDisconnected = true;
     s.isHibernated = false;
-    try { await setSetting(userId, 'wa_user_disconnected', 'true'); } catch (_) {}
+    if (markUserDisconnected) {
+        try {
+            await setSetting(userId, 'wa_user_disconnected', 'true');
+        } catch (err) {
+            console.error(JSON.stringify({ event: 'WA_DISCONNECT_STATE_WRITE_FAILED', userId, message: String(err?.message || err).slice(0, 300) }));
+        }
+    }
     clearTimers(s);
-    const qIdx = initQueue.findIndex(item => item.userId === userId);
-    if (qIdx !== -1) initQueue.splice(qIdx, 1);
+    for (let i = initQueue.length - 1; i >= 0; i--) {
+        if (initQueue[i].userId === userId) initQueue.splice(i, 1);
+    }
+    s.isQueuedForInit = false;
     s.isConnected = false;
     s.isInitializing = false;
     s.currentQR = null;
-    s.crashCount = 0;
+    if (markUserDisconnected) {
+        s.crashCount = 0;
+        const saved = await persistReliabilityState(userId, s, 'explicit_disconnect', { allowDestroyed: true });
+        if (!saved) console.error(JSON.stringify({ event: 'WA_RELIABILITY_DISCONNECT_PERSIST_FAILED', userId }));
+    }
     s.lastError = null;
 
     broadcastSSE(userId, { type: 'disconnected' });
@@ -1151,7 +1413,10 @@ async function destroyClientForUser(userId, { wipeAuth = false } = {}) {
 async function destroyAllClients() {
     const ids = [...sessions.keys()];
     // Graceful shutdown must preserve saved auth on disk!
-    await Promise.all(ids.map(id => destroyClientForUser(id, { wipeAuth: false }).catch(() => {})));
+    await Promise.all(ids.map(id => destroyClientForUser(id, {
+        wipeAuth: false,
+        markUserDisconnected: false
+    }).catch(() => {})));
     return ids.length;
 }
 
@@ -1318,7 +1583,8 @@ function getStatus(userId) {
         hibernated: false,
         disconnected: true,
         error: null,
-        qr: null
+        qr: null,
+        rateLimitedUntil: null
     };
 
     // Decision C6: verify stale connected state with cheap cached check (every 10s max)
@@ -1374,6 +1640,7 @@ function getStatus(userId) {
         hibernated: !!s.isHibernated,
         disconnected: !!s.userDisconnected,
         error: s.lastError || null,
+        rateLimitedUntil: s.upstreamRateLimitedUntil > Date.now() ? s.upstreamRateLimitedUntil : null,
         // Expose QR data URL so the frontend can fetch it via REST polling
         // when the SSE stream is blocked by a cloud load balancer / proxy.
         qr: s.currentQR || null
@@ -1720,7 +1987,12 @@ module.exports = {
     MAX_SSE_CLIENTS_PER_USER,
     MAX_SSE_CLIENTS_TOTAL,
     handlePageNavigation,
-    _clearRecentInboundMsgIdsForTesting: () => recentInboundMsgIds.clear()
+    scheduleCooldownRecovery,
+    _clearRecentInboundMsgIdsForTesting: () => recentInboundMsgIds.clear(),
+    _scheduleRestartForTesting: scheduleRestart,
+    _safeDestroyClientForTesting: safeDestroyClient,
+    _recordUpstreamRateLimitForTesting: recordUpstreamRateLimit,
+    _constantsForTesting: { MAX_CRASHES_BEFORE_GIVING_UP, MAX_RESTART_DELAY_MS, UPSTREAM_RATE_LIMIT_COOLDOWN_MS }
 };
 
 

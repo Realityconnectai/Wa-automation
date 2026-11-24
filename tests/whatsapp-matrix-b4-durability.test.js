@@ -48,6 +48,7 @@ describe('Matrix B4: Session Durability', () => {
         await wa.initWhatsAppClient(user.id);
         let client = lib.__last();
         client.becomeReady('919876543210');
+        await wa.getSession(user.id).readyPersistencePromise;
         expect(wa.getStatus(user.id).connected).toBe(true);
 
         // Simulate server stop (in-memory sessions cleared, auth stays on disk)
@@ -97,6 +98,8 @@ describe('Matrix B4: Session Durability', () => {
 
         const session = wa.getSession(user.id);
         expect(session.isConnected).toBe(false);
+        expect(session.restartTimer).toBeNull();
+        await session.restartSchedulingPromise;
         expect(session.restartTimer).toBeTruthy();
         expect(wa.getStatus(user.id).state).toBe('reconnecting');
 
@@ -138,6 +141,7 @@ describe('Matrix B4: Session Durability', () => {
         await wa.initWhatsAppClient(user.id);
         const client = lib.__last();
         client.becomeReady('919876543210');
+        await wa.getSession(user.id).readyPersistencePromise;
 
         // Simulate 1 transient keepalive error (e.g. detached Frame)
         lib.Client.getStateError = 'Execution context was destroyed, most likely because of a navigation or detached Frame';

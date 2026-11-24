@@ -31,7 +31,7 @@ const adminRoutes                   = require('../routes/admin');
 const calendarRoutes                = require('../routes/calendar');
 const appointmentRoutes             = require('../routes/appointments');
 const inventoryRoutes               = require('../routes/inventory');
-const { requireAuth, requireAdmin } = require('../middleware/auth');
+const { requireAuth, requireAdmin, resolveSession } = require('../middleware/auth');
 const { errorHandler }              = require('../utils/errors');
 const { addSSEClient, getSessionMetrics } = require('../services/whatsapp-client');
 const { getPersistHealth, getSchemaVersion, countUsers } = require('../services/database');
@@ -130,7 +130,9 @@ function createApp() {
           const originsList = getAllowedOrigins().filter(o => o.startsWith('http'));
           res.setHeader('Content-Security-Policy', [
               "default-src 'self'",
-              `script-src 'self' 'nonce-${nonce}'`,
+              // 'unsafe-eval' is required by Chart.js (chart.umd.min.js uses new Function() internally).
+              // Scope: scripts from 'self' only; no external CDN scripts are loaded.
+              `script-src 'self' 'nonce-${nonce}' 'unsafe-eval'`,
               "script-src-attr 'none'",
               `style-src 'self' 'nonce-${nonce}'`,
               "img-src 'self' data: blob:",       // data: is required: QR codes are data URLs, blob: for uploaded media previews
@@ -252,10 +254,11 @@ app.get('/health', (req, res) => {
             fs.readFile(filePath, 'utf8', (err, content) => {
                 if (err) return res.status(404).send('Not found');
                 const nonce = res.locals.nonce || '';
-                // Inject nonce into inline <script> and <style> tags
+                // Inject nonce into <script> and <style> tags (idempotent: skip tags that already have nonce=).
+                // Function replacer avoids 'undefined' from an empty capture group and prevents double injection.
                 const withNonce = content
-                    .replace(/<script(\s[^>]*)?>/gi, `<script$1 nonce="${nonce}">`)
-                    .replace(/<style(\s[^>]*)?>/gi, `<style$1 nonce="${nonce}">`);
+                    .replace(/<script(\s[^>]*)?>/gi, (m, attrs) => { const a = attrs||''; return /\bnonce\s*=/i.test(a) ? m : '<script' + a + ' nonce="' + nonce + '">'; })
+                    .replace(/<style(\s[^>]*)?>/gi, (m, attrs) => { const a = attrs||''; return /\bnonce\s*=/i.test(a) ? m : '<style' + a + ' nonce="' + nonce + '">'; });
                 res.setHeader('Content-Type', 'text/html');
                 res.send(withNonce);
             });
@@ -270,9 +273,24 @@ app.get('/health', (req, res) => {
     // /api/* calls that enforce auth server-side. Client-side redirects here
     // are UX, not a security boundary.
     app.get(['/app', '/app.html', '/index.html'], page('index.html'));
-    app.get(['/admin', '/admin.html'], requireAuth, (req, res, next) => {
-        if (req.user.role !== 'admin') return res.redirect('/app');
-        page('admin.html')(req, res, next);
+    app.get(['/admin', '/admin.html'], async (req, res, next) => {
+        // /admin is an HTML page. requireAuth returns JSON 401, but unauthenticated
+        // browser requests should be redirected to /login — not served raw JSON.
+        try {
+            const { user, error } = await resolveSession(req);
+            if (error) {
+                // Not authenticated or session expired: redirect browser to login.
+                return res.redirect('/login');
+            }
+            if (user.role !== 'admin') {
+                // Authenticated but not an admin: redirect to customer dashboard.
+                return res.redirect('/app');
+            }
+            req.user = user;
+            page('admin.html')(req, res, next);
+        } catch (err) {
+            next(err);
+        }
     });
 
     // Anything else falls back to the landing page.

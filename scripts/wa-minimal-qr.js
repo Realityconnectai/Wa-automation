@@ -86,7 +86,8 @@ const client = new Client({
     restartOnAuthFail: false,
     takeoverOnConflict: true,
     takeoverTimeoutMs: 0,
-    userAgent: process.env.WHATSAPP_USER_AGENT || 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36',
+    // Preserve Chromium's native Linux identity for compatibility diagnostics.
+    userAgent: false,
     webVersionCache: {
         type: 'none'
     },

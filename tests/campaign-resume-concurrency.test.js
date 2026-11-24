@@ -32,10 +32,18 @@ describe('Campaign Resume, Concurrency Row-Locking & Buffer Preservation', () =>
     let sentDispatches = [];
 
     beforeAll(async () => {
-        // Find an active user
+        // Find an active user or create a dedicated test user
         const u = await queryAll("SELECT id FROM users WHERE status = 'active' ORDER BY id ASC LIMIT 1");
         if (u && u[0]) {
             testUserId = u[0].id;
+        } else {
+            const { createUser } = require('../src/services/database');
+            const created = await createUser({
+                email: `campaign-test-${Date.now()}@example.test`,
+                passwordHash: 'hash',
+                status: 'active'
+            });
+            testUserId = created.id;
         }
 
         // Fast-forward sleep implementation for test speed

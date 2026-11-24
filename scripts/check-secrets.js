@@ -27,7 +27,7 @@ const PROJECT_ROOT = path.resolve(__dirname, '..');
 
 // 1. Forbidden tracked file path patterns
 const FORBIDDEN_PATH_PATTERNS = [
-  { pattern: /(^|\/)\.env(\.|$)/, exempt: /(^|\/)\.env\.example$|(^|\/)PRODUCTION_ENV\.example$/, reason: 'Live environment / secret configuration file' },
+  { pattern: /(^|\/)\.env(\.|$)/, exempt: /(^|\/)\.env(\..*)?\.example$|(^|\/)PRODUCTION_ENV\.example$/, reason: 'Live environment / secret configuration file' },
   { pattern: /(^|\/)keys\/.*\.pem$/, reason: 'Private key file in keys/' },
   { pattern: /(^|\/)keys\/.*\.key$/, reason: 'Private key file in keys/' },
   { pattern: /\.pem$/i, exempt: /(^|\/)node_modules\//, reason: 'PEM certificate / private key file' },

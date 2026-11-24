@@ -1,11 +1,25 @@
 document.addEventListener('DOMContentLoaded', async () => {
     if (typeof hydrateIcons === 'function') hydrateIcons();
 
-    // If already logged in (has a valid refresh cookie), skip straight to the app
+    // If already logged in (has a valid refresh cookie), skip straight to the correct dashboard.
+    // Admins go to /admin; all other roles go to /app.
     try {
         const res = await fetch('/api/auth/refresh', { method: 'POST', credentials: 'include' });
         if (res.ok) {
-            window.location.href = '/app';
+            const data = await res.json().catch(() => ({}));
+            // Try to get the role from the refresh response or fall back to /api/auth/me
+            let role = data && data.data && data.data.role;
+            if (!role) {
+                try {
+                    const meRes = await fetch('/api/auth/me', { credentials: 'include',
+                        headers: data.accessToken ? { 'Authorization': `Bearer ${data.accessToken}` } : {} });
+                    if (meRes.ok) {
+                        const me = await meRes.json();
+                        role = me && me.data && me.data.role;
+                    }
+                } catch (_) {}
+            }
+            window.location.href = (role === 'admin') ? '/admin' : '/app';
             return;
         }
     } catch (e) { /* not logged in — show the form as normal */ }
@@ -73,7 +87,10 @@ function initLoginForm() {
             if (!res.ok || !json.success) {
                 throw new Error(json.error || 'Could not log in.');
             }
-            window.location.href = '/app';
+            // Route based on the verified server-side role.
+            // Admins go to the admin panel; all other roles go to the customer dashboard.
+            const role = json.data && json.data.role;
+            window.location.href = (role === 'admin') ? '/admin' : '/app';
         } catch (err) {
             showFormError(err.message || 'Could not log in. Please try again.');
             setSubmitting(btn, false);

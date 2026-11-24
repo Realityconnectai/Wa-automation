@@ -12,6 +12,11 @@
 services:
   app:
     ports: []   # override the base file's "3000:3000" — only Caddy is public now
+    # If nginx runs on this host instead of Caddy, use this loopback-only
+    # binding after verifying nginx proxies to http://127.0.0.1:3000 and
+    # forwards WebSocket/SSE headers (including X-Accel-Buffering: no):
+    # ports:
+    #   - "127.0.0.1:3000:3000"
     deploy:
       resources:
         limits:

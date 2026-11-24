@@ -82,6 +82,7 @@ describe('Phase A: WhatsApp Lifecycle Instrumentation', () => {
         const client = lib.__last();
         expect(client).toBeDefined();
         client.becomeReady('919876543210');
+        await wa.getSession(adminUser.id).readyPersistencePromise;
 
         const debug = await wa.getDebugState(adminUser.id);
         expect(debug.storedState.connected).toBe(true);
@@ -189,7 +190,7 @@ describe('Phase A: WhatsApp Lifecycle Instrumentation', () => {
             expect(s.isConnected).toBe(false);
         });
 
-        test('handlePageNavigation triggers clean restart when navigation occurs after ready', () => {
+        test('handlePageNavigation triggers clean restart when navigation occurs after ready', async () => {
             const s = wa.getSession(adminUser.id);
             s.isConnected = true;
             s.userDisconnected = false;
@@ -199,6 +200,8 @@ describe('Phase A: WhatsApp Lifecycle Instrumentation', () => {
             wa.handlePageNavigation(adminUser.id, s, 'https://web.whatsapp.com/');
 
             expect(s.isConnected).toBe(false);
+            expect(s.restartTimer).toBeNull();
+            await s.restartSchedulingPromise;
             expect(s.restartTimer).not.toBeNull();
             clearTimeout(s.restartTimer);
             s.restartTimer = null;

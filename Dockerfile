@@ -47,7 +47,7 @@ WORKDIR /app
 COPY package.json package-lock.json* ./
 COPY scripts/ ./scripts/
 COPY patches/ ./patches/
-RUN npm install --omit=dev && npm cache clean --force
+RUN npm ci --omit=dev && npm cache clean --force
 
 COPY . .
 
@@ -74,8 +74,7 @@ EXPOSE 3000
 #   2. Forwards SIGTERM to launcher.js so docker stop triggers the full
 #      graceful-shutdown sequence (flush DB, close WhatsApp sessions).
 #
-# docker-compose.yml also sets `init: true`, which adds a tini from Docker's
-# bundled copy. Having tini installed here means raw `docker run` without
-# --init also gets correct signal/zombie handling.
+# Having tini installed here means both Compose and raw `docker run` get the
+# same signal/zombie handling without a second Docker-provided init process.
 ENTRYPOINT ["/usr/bin/tini", "--"]
 CMD ["node", "launcher.js"]

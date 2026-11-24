@@ -157,20 +157,20 @@ function getLinkingTracker(userId) {
     return tracker;
 }
 
-function attachPageDiagnostics(page, tracker, onNavigation = null) {
+function attachPageDiagnostics(page, tracker, onNavigation = null, onResponse = null) {
     if (!page || typeof page.on !== 'function') return;
 
     page.on('console', msg => {
         try {
             if (msg.type() === 'error') {
-                tracker.log('PAGE_CONSOLE_ERROR', String(msg.text() || '').slice(0, 300));
+                tracker.log('PAGE_CONSOLE_ERROR', String(msg.text() || '').slice(0, 800));
             }
         } catch (_) {}
     });
 
     page.on('pageerror', err => {
         try {
-            tracker.log('PAGE_ERROR', (err.message || String(err)).slice(0, 300));
+            tracker.log('PAGE_ERROR', (err.message || String(err)).slice(0, 800));
         } catch (_) {}
     });
 
@@ -184,12 +184,32 @@ function attachPageDiagnostics(page, tracker, onNavigation = null) {
         } catch (_) {}
     });
 
+    page.on('response', response => {
+        try {
+            const status = response.status();
+            if (status < 400 || status === 404) return;
+            const request = response.request();
+            const u = new URL(response.url());
+            const details = {
+                status,
+                method: request?.method ? request.method() : 'GET',
+                host: u.host,
+                pathname: u.pathname.slice(0, 120),
+                resourceType: request?.resourceType ? request.resourceType() : 'unknown',
+                isNavigationRequest: request?.isNavigationRequest ? request.isNavigationRequest() : false,
+                retryAfter: response.headers?.()['retry-after'] || null
+            };
+            tracker.log('HTTP_ERROR_RESPONSE', `status=${details.status} method=${details.method} host=${details.host} pathname=${details.pathname} resourceType=${details.resourceType} isNavigationRequest=${details.isNavigationRequest} retryAfter=${details.retryAfter || 'none'}`);
+            if (typeof onResponse === 'function') onResponse(details);
+        } catch (_) {}
+    });
+
     page.on('load', async () => {
         tracker.log('PAGE_LOAD', 'DOM load complete');
         try {
             const waVer = await page.evaluate(() => {
                 try {
-                    return window.Debug?.VERSION || (window.require && window.require('WAWebSocketModel')?.Socket?.phoneInfo?.waVersion) || 'unknown';
+                    return window.Debug?.VERSION || 'unknown';
                 } catch (_) {
                     return 'eval_error';
                 }
@@ -228,10 +248,11 @@ function attachPageDiagnostics(page, tracker, onNavigation = null) {
 const { LocalAuth } = require('whatsapp-web.js');
 
 class InstrumentedLocalAuth extends LocalAuth {
-    constructor(opts, tracker, onNavigation = null) {
+    constructor(opts, tracker, onNavigation = null, onResponse = null) {
         super(opts);
         this.tracker = tracker;
         this.onNavigation = onNavigation;
+        this.onResponse = onResponse;
     }
 
     async beforeBrowserInitialized() {
@@ -259,7 +280,7 @@ class InstrumentedLocalAuth extends LocalAuth {
             } catch (_) {}
             this.tracker.log('CHROME_LAUNCH_END', `chromeVersion="${chromeVer}"`);
             if (page) {
-                attachPageDiagnostics(page, this.tracker, this.onNavigation);
+                attachPageDiagnostics(page, this.tracker, this.onNavigation, this.onResponse);
             }
         }
     }

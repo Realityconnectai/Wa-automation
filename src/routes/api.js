@@ -196,11 +196,18 @@ router.post('/whatsapp/connect', waConnectLimiter, asyncHandler(async (req, res)
             code: 'WA_NOT_ENABLED'
         });
     }
-    const result = await initWhatsAppClient(req.user.id);
+    const result = await initWhatsAppClient(req.user.id, { manualConnect: true });
     if (result && result.accepted === false) {
-        return res.status(503).json({ success: false, error: result.reason, code: 'WA_AT_CAPACITY' });
+        const isRateLimited = result.code === 'WA_RATE_LIMITED';
+        return res.status(isRateLimited ? 429 : 503).json({
+            success: false,
+            error: result.reason,
+            code: result.code || 'WA_UNAVAILABLE',
+            rateLimitedUntil: result.rateLimitedUntil || null,
+            retryAfterMs: result.retryAfterMs || null
+        });
     }
-    res.json({ success: true });
+    res.json({ success: true, message: result?.message });
 }));
 
 router.post('/whatsapp/disconnect', waConnectLimiter, asyncHandler(async (req, res) => {

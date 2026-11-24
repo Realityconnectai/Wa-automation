@@ -236,7 +236,18 @@ async function resumeExistingSessions() {
                     console.log(`ℹ️ [user ${userId}] Saved session exists but user manually disconnected — skipping auto-resume.`);
                     continue;
                 }
-            } catch (_) {}
+                const rateLimitedUntil = Number(await getSetting(userId, 'upstream_rate_limited_until'));
+                if (Number.isFinite(rateLimitedUntil) && rateLimitedUntil > Date.now()) {
+                    console.log(`ℹ️ [user ${userId}] Saved session is under WhatsApp rate-limit cooldown until ${new Date(rateLimitedUntil).toISOString()} — skipping auto-resume.`);
+                    // Hydrates the complete reliability state and arms the
+                    // recovery timer without launching Chromium while active.
+                    initWhatsAppClient(userId).catch(err => console.error(JSON.stringify({ event: 'WA_BOOT_COOLDOWN_DEFER_FAILED', userId, message: String(err?.message || err).slice(0, 300) })));
+                    continue;
+                }
+            } catch (err) {
+                console.error(JSON.stringify({ event: 'WA_BOOT_RELIABILITY_READ_FAILED', userId, message: String(err?.message || err).slice(0, 300) }));
+                continue;
+            }
 
             const sessionPath = path.join(authRoot, dir);
             try {
