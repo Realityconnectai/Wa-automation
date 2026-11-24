@@ -279,8 +279,8 @@ app.get('/health', (req, res) => {
         try {
             const { user, error } = await resolveSession(req);
             if (error) {
-                // Not authenticated or session expired: redirect browser to login.
-                return res.redirect('/login');
+                // Not authenticated or session expired: redirect browser to login with return path.
+                return res.redirect('/login?redirect=/admin');
             }
             if (user.role !== 'admin') {
                 // Authenticated but not an admin: redirect to customer dashboard.

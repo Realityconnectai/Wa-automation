@@ -4297,7 +4297,7 @@ function applyConnectionState(data) {
         }
         if (statusDot)  statusDot.className  = 'status-dot warning';
         if (statusText) statusText.textContent = 'QR Ready';
-        if (connInfo)   connInfo.innerHTML   = `<p class="text-warning">${Icon('triangle-alert', 'icon-inline')}Scan QR Code to connect. Go to Settings → WhatsApp QR.</p>`;
+        if (connInfo)   connInfo.innerHTML   = `<p class="text-warning">${Icon('triangle-alert', 'icon-inline')}Scan in WhatsApp: <strong>Settings (or ⋮) → Linked Devices → Link a Device</strong></p>`;
 
     } else if (data.type === 'ready') {
         hide(qrLoading); hide(qrImage); show(qrSuccess);
@@ -5272,7 +5272,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     document.getElementById('disconnectBtn')?.addEventListener('click', async () => {
         if (!confirm('Disconnect this WhatsApp number? You can reconnect any time by scanning a new QR code.')) return;
         try {
-            await api('/api/whatsapp/disconnect', { method: 'POST' });
+            await api('/api/whatsapp/disconnect', { method: 'POST', body: JSON.stringify({ wipeAuth: true }) });
             applyConnectionState({ type: 'disconnected' });
             showToast('WhatsApp disconnected.', 'success');
             if (currentSection === 'dashboard') loadDashboard();

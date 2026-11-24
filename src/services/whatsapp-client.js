@@ -753,7 +753,7 @@ async function initWhatsAppClient(userId, options = {}) {
     tracker.logLibraryFacts({
         wwebjsVersion,
         puppeteerVersion,
-        webVersionCache: 'remote/2.3000.1048347649-alpha'
+        webVersionCache: 'remote/2.3000.1048354754-alpha'
     });
 
     clearTimers(s);
@@ -815,7 +815,7 @@ async function initWhatsAppClient(userId, options = {}) {
             // before Socket is available. Using the wppconnect remote archive pins us
             // to a known-good bundle; strict:false falls through to the live page only
             // if the pinned version is unavailable from the archive.
-            webVersion: '2.3000.1048347649-alpha',
+            webVersion: '2.3000.1048354754-alpha',
             webVersionCache: {
                 type: 'remote',
                 remotePath: 'https://raw.githubusercontent.com/wppconnect-team/wa-version/main/html/{version}.html',

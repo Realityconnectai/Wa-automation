@@ -88,8 +88,11 @@ const client = new Client({
     takeoverTimeoutMs: 0,
     // Preserve Chromium's native Linux identity for compatibility diagnostics.
     userAgent: false,
+    webVersion: '2.3000.1048354754-alpha',
     webVersionCache: {
-        type: 'none'
+        type: 'remote',
+        remotePath: 'https://raw.githubusercontent.com/wppconnect-team/wa-version/main/html/{version}.html',
+        strict: false
     },
     puppeteer: {
         headless: 'new',
