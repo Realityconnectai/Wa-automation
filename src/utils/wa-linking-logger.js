@@ -280,6 +280,14 @@ class InstrumentedLocalAuth extends LocalAuth {
             } catch (_) {}
             this.tracker.log('CHROME_LAUNCH_END', `chromeVersion="${chromeVer}"`);
             if (page) {
+                try {
+                    const cdp = await page.createCDPSession();
+                    await cdp.send('Network.enable');
+                    await cdp.send('Network.setBypassServiceWorker', { bypass: true });
+                } catch (_) {}
+                if (typeof page.setBypassServiceWorker === 'function') {
+                    try { await page.setBypassServiceWorker(true); } catch (_) {}
+                }
                 attachPageDiagnostics(page, this.tracker, this.onNavigation, this.onResponse);
             }
         }

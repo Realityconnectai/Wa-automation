@@ -61,7 +61,7 @@ describe('patch-wwebjs.js', () => {
         return stdout;
     }
 
-    test('patched Client.js contains null-safe Socket?.hasSynced guard', () => {
+    test('patched Client.js contains null-safe Socket?.hasSynced guard and upstream WAWebSocketModel guards', () => {
         if (!clientExists) {
             console.warn('SKIP: whatsapp-web.js not installed');
             return;
@@ -69,6 +69,8 @@ describe('patch-wwebjs.js', () => {
         runPatchOnCopy();
         const content = fs.readFileSync(tmpClient, 'utf8');
         expect(content).toMatch(/window\.require\?\..*WAWebSocketModel.*\?\.Socket\?\.hasSynced/);
+        expect(content).toMatch(/window\.require\?\.\('WAWebSocketModel'\)\?\.Socket/);
+        expect(content).toContain('Network.setBypassServiceWorker');
     });
 
     test('running the patch a second time is idempotent (same file content)', () => {

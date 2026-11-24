@@ -132,6 +132,33 @@ function patchClientJs() {
             fs.writeFileSync(clientFile, clientContent, 'utf8');
         }
     }
+
+    // Patch 4: Bypass Service Worker during local webVersionCache interception so pre-existing SW cache does not hijack requests
+    const swInterceptionTarget = "if (versionContent) {\n            await this.pupPage.setRequestInterception(true);";
+    const swInterceptionTargetCRLF = "if (versionContent) {\r\n            await this.pupPage.setRequestInterception(true);";
+    const swBypassSnippet = "if (versionContent) {\n            try {\n                const cdp = await this.pupPage.createCDPSession();\n                await cdp.send('Network.enable');\n                await cdp.send('Network.setBypassServiceWorker', { bypass: true });\n            } catch (_) {}\n            if (typeof this.pupPage.setBypassServiceWorker === 'function') {\n                try { await this.pupPage.setBypassServiceWorker(true); } catch (_) {}\n            }\n            await this.pupPage.setRequestInterception(true);";
+
+    if (!clientContent.includes('Network.setBypassServiceWorker')) {
+        if (clientContent.includes(swInterceptionTarget)) {
+            clientContent = clientContent.replace(swInterceptionTarget, swBypassSnippet);
+            fs.writeFileSync(clientFile, clientContent, 'utf8');
+            console.log('✔ Successfully added Service Worker bypass to Client.js initWebVersionCache.');
+        } else if (clientContent.includes(swInterceptionTargetCRLF)) {
+            clientContent = clientContent.replace(swInterceptionTargetCRLF, swBypassSnippet.replace(/\n/g, '\r\n'));
+            fs.writeFileSync(clientFile, clientContent, 'utf8');
+            console.log('✔ Successfully added Service Worker bypass to Client.js initWebVersionCache.');
+        }
+    }
+
+    // Patch 5: Guard upstream WAWebSocketModel dereferences in Client.js (lines ~147 and ~556)
+    // Replace un-guarded: window.require('WAWebSocketModel').Socket
+    // with null-safe: window.require?.('WAWebSocketModel')?.Socket
+    const unGuardedModelRegex = /window\.require\('WAWebSocketModel'\)\.Socket/g;
+    if (unGuardedModelRegex.test(clientContent)) {
+        clientContent = clientContent.replace(unGuardedModelRegex, "window.require?.('WAWebSocketModel')?.Socket");
+        fs.writeFileSync(clientFile, clientContent, 'utf8');
+        console.log('✔ Successfully applied null-safe optional chaining to upstream WAWebSocketModel.Socket references in Client.js.');
+    }
 }
 
 if (require.main === module) {
