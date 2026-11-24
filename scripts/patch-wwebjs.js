@@ -11,11 +11,16 @@ const path = require('path');
 const targetFile = path.join(__dirname, '../node_modules/whatsapp-web.js/src/util/Injected/Utils.js');
 
 function applyPatch() {
-    if (!fs.existsSync(targetFile)) {
-        console.log('Notice: node_modules/whatsapp-web.js not found, skipping patch.');
-        return;
+    if (fs.existsSync(targetFile)) {
+        patchInjectedUtils();
+    } else {
+        console.log('Notice: node_modules/whatsapp-web.js not found, skipping Injected/Utils.js patch.');
     }
 
+    patchClientJs();
+}
+
+function patchInjectedUtils() {
     let content = fs.readFileSync(targetFile, 'utf8');
 
     // Check if the comprehensive patch is already applied
@@ -69,44 +74,62 @@ function applyPatch() {
 
     fs.writeFileSync(targetFile, content, 'utf8');
     console.log('✔ Successfully applied comprehensive patch to whatsapp-web.js Injected/Utils.js.');
+}
 
+function patchClientJs() {
     // Patch 3: In Client.js, trigger onAppStateHasSyncedEvent if Socket.hasSynced is already true
     const clientFile = path.join(__dirname, '../node_modules/whatsapp-web.js/src/Client.js');
-    if (fs.existsSync(clientFile)) {
-        let clientContent = fs.readFileSync(clientFile, 'utf8');
-        const searchPattern = "Socket.on('change:hasSynced', () => {\n                    window.onAppStateHasSyncedEvent();\n                });";
-        const searchPatternCRLF = "Socket.on('change:hasSynced', () => {\r\n                    window.onAppStateHasSyncedEvent();\r\n                });";
-        const patchReplacement = `Socket.on('change:hasSynced', () => {
+    if (!fs.existsSync(clientFile)) {
+        return;
+    }
+    let clientContent = fs.readFileSync(clientFile, 'utf8');
+    const searchPattern = "Socket.on('change:hasSynced', () => {\n                    window.onAppStateHasSyncedEvent();\n                });";
+    const searchPatternCRLF = "Socket.on('change:hasSynced', () => {\r\n                    window.onAppStateHasSyncedEvent();\r\n                });";
+    const patchReplacement = `Socket.on('change:hasSynced', () => {
                     window.onAppStateHasSyncedEvent();
                 });
-            if (window.require('WAWebSocketModel').Socket.hasSynced) {
+            if (window.require?.('WAWebSocketModel')?.Socket?.hasSynced) {
                 window.onAppStateHasSyncedEvent();
             }`;
 
-        if (!clientContent.includes("Socket.hasSynced) {\n                window.onAppStateHasSyncedEvent();") &&
-            !clientContent.includes("Socket.hasSynced) {\r\n                window.onAppStateHasSyncedEvent();")) {
-            if (clientContent.includes(searchPattern)) {
-                clientContent = clientContent.replace(searchPattern, patchReplacement);
-                fs.writeFileSync(clientFile, clientContent, 'utf8');
-                console.log('✔ Successfully applied Socket.hasSynced patch to whatsapp-web.js Client.js.');
-            } else if (clientContent.includes(searchPatternCRLF)) {
-                clientContent = clientContent.replace(searchPatternCRLF, patchReplacement.replace(/\n/g, '\r\n'));
-                fs.writeFileSync(clientFile, clientContent, 'utf8');
-                console.log('✔ Successfully applied Socket.hasSynced patch to whatsapp-web.js Client.js.');
-            }
-        }
+    // Also clean up any previously applied un-guarded patch
+    const unGuardedPattern = "if (window.require('WAWebSocketModel').Socket.hasSynced) {\n                window.onAppStateHasSyncedEvent();\n            }";
+    const unGuardedPatternCRLF = "if (window.require('WAWebSocketModel').Socket.hasSynced) {\r\n                window.onAppStateHasSyncedEvent();\r\n            }";
+    const guardedReplacement = "if (window.require?.('WAWebSocketModel')?.Socket?.hasSynced) {\n                window.onAppStateHasSyncedEvent();\n            }";
 
-        const handlerPattern = "'onAppStateHasSyncedEvent',\n            async () => {";
-        const handlerPatternCRLF = "'onAppStateHasSyncedEvent',\r\n            async () => {";
-        const handlerReplacement = "'onAppStateHasSyncedEvent',\n            async () => {\n                if (this._hasSyncedHandled) return;\n                this._hasSyncedHandled = true;";
-        if (!clientContent.includes('this._hasSyncedHandled')) {
-            if (clientContent.includes(handlerPattern)) {
-                clientContent = clientContent.replace(handlerPattern, handlerReplacement);
-                fs.writeFileSync(clientFile, clientContent, 'utf8');
-            } else if (clientContent.includes(handlerPatternCRLF)) {
-                clientContent = clientContent.replace(handlerPatternCRLF, handlerReplacement.replace(/\n/g, '\r\n'));
-                fs.writeFileSync(clientFile, clientContent, 'utf8');
-            }
+    if (clientContent.includes(unGuardedPattern)) {
+        clientContent = clientContent.replace(unGuardedPattern, guardedReplacement);
+        fs.writeFileSync(clientFile, clientContent, 'utf8');
+        console.log('✔ Upgraded Socket.hasSynced patch in Client.js with null-safe optional chaining.');
+    } else if (clientContent.includes(unGuardedPatternCRLF)) {
+        clientContent = clientContent.replace(unGuardedPatternCRLF, guardedReplacement.replace(/\n/g, '\r\n'));
+        fs.writeFileSync(clientFile, clientContent, 'utf8');
+        console.log('✔ Upgraded Socket.hasSynced patch in Client.js with null-safe optional chaining.');
+    }
+
+    if (!clientContent.includes("Socket?.hasSynced) {\n                window.onAppStateHasSyncedEvent();") &&
+        !clientContent.includes("Socket?.hasSynced) {\r\n                window.onAppStateHasSyncedEvent();")) {
+        if (clientContent.includes(searchPattern)) {
+            clientContent = clientContent.replace(searchPattern, patchReplacement);
+            fs.writeFileSync(clientFile, clientContent, 'utf8');
+            console.log('✔ Successfully applied null-safe Socket.hasSynced patch to whatsapp-web.js Client.js.');
+        } else if (clientContent.includes(searchPatternCRLF)) {
+            clientContent = clientContent.replace(searchPatternCRLF, patchReplacement.replace(/\n/g, '\r\n'));
+            fs.writeFileSync(clientFile, clientContent, 'utf8');
+            console.log('✔ Successfully applied null-safe Socket.hasSynced patch to whatsapp-web.js Client.js.');
+        }
+    }
+
+    const handlerPattern = "'onAppStateHasSyncedEvent',\n            async () => {";
+    const handlerPatternCRLF = "'onAppStateHasSyncedEvent',\r\n            async () => {";
+    const handlerReplacement = "'onAppStateHasSyncedEvent',\n            async () => {\n                if (this._hasSyncedHandled) return;\n                this._hasSyncedHandled = true;";
+    if (!clientContent.includes('this._hasSyncedHandled')) {
+        if (clientContent.includes(handlerPattern)) {
+            clientContent = clientContent.replace(handlerPattern, handlerReplacement);
+            fs.writeFileSync(clientFile, clientContent, 'utf8');
+        } else if (clientContent.includes(handlerPatternCRLF)) {
+            clientContent = clientContent.replace(handlerPatternCRLF, handlerReplacement.replace(/\n/g, '\r\n'));
+            fs.writeFileSync(clientFile, clientContent, 'utf8');
         }
     }
 }

@@ -12,6 +12,26 @@ try { wwebjsVersion = require('whatsapp-web.js/package.json').version; } catch (
 let puppeteerVersion = 'unknown';
 try { puppeteerVersion = require('puppeteer/package.json').version; } catch (_) {}
 
+// ─── WhatsApp Web version pin (issue #201988 workaround) ────────
+// WA Web builds >= 1055852612 redirect unauthenticated sessions to /login/
+// where WAWebSocketModel is null, so the qr event never fires.
+// We pin to a known-good build cached locally so we never silently fall
+// back to the live build. Remove when upstream ships a fix.
+const WA_WEB_VERSION = process.env.WA_WEB_VERSION || '2.3000.1055837054-alpha';
+const WA_CACHE_DIR   = path.join(__dirname, '../../assets/wa-web-cache');
+const WA_CACHE_FILE  = path.join(WA_CACHE_DIR, `${WA_WEB_VERSION}.html`);
+(function checkWaCacheFile() {
+    if (!fs.existsSync(WA_CACHE_FILE)) {
+        throw new Error(
+            `[WA VERSION CACHE] Missing pinned HTML: ${WA_CACHE_FILE}. ` +
+            `Build '${WA_WEB_VERSION}' is required. See wwebjs/whatsapp-web.js#201988.`
+        );
+    }
+    const crypto = require('crypto');
+    const sha256 = crypto.createHash('sha256').update(fs.readFileSync(WA_CACHE_FILE)).digest('hex');
+    console.log(`[WA VERSION CACHE] webVersion=${WA_WEB_VERSION} type=local path=${WA_CACHE_FILE} sha256=${sha256}`);
+}());
+
 // ─── Per-user session registry ─────────────────────────────────
 // Each signed-up account gets its own isolated whatsapp-web.js Client,
 // its own LocalAuth session folder, its own QR/connection state, and its
@@ -753,7 +773,7 @@ async function initWhatsAppClient(userId, options = {}) {
     tracker.logLibraryFacts({
         wwebjsVersion,
         puppeteerVersion,
-        webVersionCache: 'remote/2.3000.1048347649-alpha'
+        webVersionCache: 'local/' + (process.env.WA_WEB_VERSION || '2.3000.1055837054-alpha')
     });
 
     clearTimers(s);
@@ -809,17 +829,17 @@ async function initWhatsAppClient(userId, options = {}) {
             // Keep Chromium's genuine platform identity; whatsapp-web.js skips
             // both its default UA argument and page-level override for false.
             userAgent: false,
-            // Pin to the WhatsApp Web version that wwjs 1.34.7 was validated against.
-            // With type:'none' the live WA Web bundle is loaded, whose latest bootloader
-            // introduced a WAWebSocketModel dependency cycle that crashes Chromium 156
-            // before Socket is available. Using the wppconnect remote archive pins us
-            // to a known-good bundle; strict:false falls through to the live page only
-            // if the pinned version is unavailable from the archive.
-            webVersion: '2.3000.1048347649-alpha',
+            // Temporary workaround for wwebjs/whatsapp-web.js issue #201988: WhatsApp Web
+            // builds since ~1055852612 redirect unauthenticated sessions to /login/ where
+            // WAWebSocketModel is null, so the qr event never fires. We pin to build
+            // 2.3000.1055837054-alpha which is confirmed to stay on / with module non-null.
+            // The HTML is cached locally so we never silently fall back to the live build.
+            // Old builds eventually expire; remove this pin when upstream ships a fix.
+            webVersion: WA_WEB_VERSION,
             webVersionCache: {
-                type: 'remote',
-                remotePath: 'https://raw.githubusercontent.com/wppconnect-team/wa-version/main/html/{version}.html',
-                strict: false
+                type: 'local',
+                path: WA_CACHE_DIR,
+                strict: true
             },
             puppeteer: {
                 headless: 'new',
