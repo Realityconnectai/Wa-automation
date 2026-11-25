@@ -2,7 +2,9 @@ function getPostLoginRedirect() {
     try {
         const urlParams = new URLSearchParams(window.location.search);
         const redirect = urlParams.get('redirect');
-        if (redirect && redirect.startsWith('/') && !redirect.startsWith('//')) {
+        // Always direct users to the CRM dashboard (/app). Never redirect login to /admin
+        // or /admin.html so leads and admins always land directly on the CRM.
+        if (redirect && redirect.startsWith('/') && !redirect.startsWith('//') && !redirect.startsWith('/admin')) {
             return redirect;
         }
     } catch (_) {}
