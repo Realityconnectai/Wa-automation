@@ -150,14 +150,23 @@ function patchClientJs() {
         }
     }
 
+    // Also guard Socket.on in Client.js if Socket is null/undefined
+    clientContent = clientContent.replace(/Socket\.on\('change:hasSynced'/g, "Socket?.on?.('change:hasSynced'");
+
     // Patch 5: Guard upstream WAWebSocketModel dereferences in Client.js (lines ~147 and ~556)
     // Replace un-guarded: window.require('WAWebSocketModel').Socket
     // with null-safe: window.require?.('WAWebSocketModel')?.Socket
     const unGuardedModelRegex = /window\.require\('WAWebSocketModel'\)\.Socket/g;
     if (unGuardedModelRegex.test(clientContent)) {
         clientContent = clientContent.replace(unGuardedModelRegex, "window.require?.('WAWebSocketModel')?.Socket");
+    }
+    fs.writeFileSync(clientFile, clientContent, 'utf8');
+    console.log('✔ Successfully applied null-safe optional chaining to upstream WAWebSocketModel.Socket references in Client.js.');
+
+    if (clientContent.includes("Socket.on('change:hasSynced'")) {
+        clientContent = clientContent.replace(/Socket\.on\('change:hasSynced'/g, "Socket?.on?.('change:hasSynced'");
         fs.writeFileSync(clientFile, clientContent, 'utf8');
-        console.log('✔ Successfully applied null-safe optional chaining to upstream WAWebSocketModel.Socket references in Client.js.');
+        console.log('✔ Successfully guarded Socket?.on in Client.js.');
     }
 }
 
