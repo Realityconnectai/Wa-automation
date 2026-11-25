@@ -45,6 +45,11 @@ async function checkAuth() {
         const json = await res.json();
         CURRENT_USER = json.data;
 
+        if (CURRENT_USER.role !== 'admin') {
+            await logout();
+            return false;
+        }
+
         const nameEl   = document.getElementById('topbarUserName');
         const avatarEl = document.getElementById('topbarAvatar');
         const adminNav = document.getElementById('nav-admin');

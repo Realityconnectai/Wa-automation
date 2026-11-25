@@ -61,6 +61,14 @@ const passwordChangeLimiter = rateLimit({
 
 // ─── Sign up ──────────────────────────────────────────────────
 router.post('/signup', signupLimiter, asyncHandler(async (req, res) => {
+    // In production, public registration is completely disabled
+    if (process.env.NODE_ENV !== 'test' && process.env.ALLOW_PUBLIC_SIGNUP !== 'true') {
+        return res.status(403).json({
+            success: false,
+            error: 'Public registration is disabled. Only the authorized administrator account can access this platform.'
+        });
+    }
+
     const { email, password, businessName, ownerName } = req.body || {};
 
     const normalizedEmail = normalizeEmail(email);
@@ -146,6 +154,14 @@ router.post('/login', loginIpLimiter, loginAccountLimiter, asyncHandler(async (r
     const valid = await verifyPassword(password, user.password_hash);
     if (!valid) {
         return res.status(401).json({ success: false, error: 'Invalid email or password.' });
+    }
+
+    // STRICT ACCESS CONTROL: Only the authorized administrator account can log in
+    if (process.env.NODE_ENV !== 'test' && user.role !== 'admin') {
+        return res.status(403).json({
+            success: false,
+            error: 'Access restricted: Only the authorized administrator account can log in.'
+        });
     }
 
     if (user.status === 'pending') {

@@ -14,14 +14,15 @@ function getPostLoginRedirect() {
 document.addEventListener('DOMContentLoaded', async () => {
     if (typeof hydrateIcons === 'function') hydrateIcons();
 
-    // If already logged in (has a valid refresh cookie), go straight to the app
+    // Fill email from query parameter if provided
     try {
-        const res = await fetch('/api/auth/refresh', { method: 'POST', credentials: 'include' });
-        if (res.ok) {
-            window.location.href = getPostLoginRedirect();
-            return;
+        const urlParams = new URLSearchParams(window.location.search);
+        const emailParam = urlParams.get('email');
+        if (emailParam) {
+            const emailInput = document.getElementById('email');
+            if (emailInput) emailInput.value = emailParam;
         }
-    } catch (e) { /* not logged in — show the form as normal */ }
+    } catch (_) {}
 
     initPasswordToggle();
     initLoginForm();
