@@ -899,16 +899,17 @@ async function initWhatsAppClient(userId, options = {}) {
 
     if (s.initWatchdog) { clearTimeout(s.initWatchdog); tracker.logTimer('initWatchdog', 'cleared'); }
     tracker.logTimer('initWatchdog', 'armed', '95s');
-    s.initWatchdog = setTimeout(() => {
+    s.initWatchdog = setTimeout(async () => {
         if (gen !== s.gen) return;
         s.initWatchdog = null;
         tracker.logTimer('initWatchdog', 'fired');
-        if (s.isInitializing && !s.isConnected && !s.currentQR) {
-            console.warn(`🐕 [user ${userId}] Init watchdog: client did not reach ready/QR in 95s — clearing state.`);
+        if (!s.isConnected && !s.currentQR && !s.userDisconnected) {
+            console.warn(`🐕 [user ${userId}] Init watchdog: client did not reach ready/QR in 95s — restarting session.`);
             s.isInitializing = false;
-            s.lastError = 'WhatsApp initialization timed out. Please try again.';
-            safeDestroyClient(s).catch(() => {});
+            s.lastError = 'WhatsApp initialization timed out; reconnecting automatically.';
+            await safeDestroyClient(s);
             broadcastSSE(userId, { type: 'error', data: s.lastError });
+            await scheduleRestart(userId, 5000);
         }
     }, 95000);
     s.initWatchdog.unref?.();
@@ -1094,11 +1095,9 @@ function attachHandlers(userId, s, client, gen) {
             s.qrTimeout = null;
             tracker.logTimer('qrTimeout', 'cleared', 'loading_screen sync started');
         }
-        if (s.initWatchdog) {
-            clearTimeout(s.initWatchdog);
-            s.initWatchdog = null;
-            tracker.logTimer('initWatchdog', 'cleared', 'loading_screen sync started');
-        }
+        // Keep the init watchdog armed until READY (or a QR code).  WhatsApp
+        // can emit loading_screen/authenticated and then stall indefinitely;
+        // those milestones do not mean the session is send-ready.
         broadcastSSE(userId, { type: 'loading_screen', percent, message: message || 'syncing' });
     });
 
@@ -1116,7 +1115,6 @@ function attachHandlers(userId, s, client, gen) {
         tracker.log('AUTHENTICATED');
         s.currentQR = null;
         s.isInitializing = false;
-        if (s.initWatchdog) { clearTimeout(s.initWatchdog); s.initWatchdog = null; tracker.logTimer('initWatchdog', 'cleared'); }
         if (s.qrTimeout) { clearTimeout(s.qrTimeout); s.qrTimeout = null; tracker.logTimer('qrTimeout', 'cleared'); }
         broadcastSSE(userId, { type: 'authenticated' });
     });
@@ -2018,14 +2016,19 @@ async function resolveDestinationChatId(client, phone) {
                         if (numId && numId._serialized) return numId._serialized;
                         return `${contact.number}@c.us`;
                     }
-                    if (contact.id && contact.id._serialized) {
+                    // A raw LID is an internal WhatsApp identifier, not a
+                    // dialable phone number.  whatsapp-web.js may return a
+                    // Contact for it, but trying to start a new media chat
+                    // with that LID can crash inside its getChat() path.
+                    // Only use a resolved, ordinary WhatsApp JID here.
+                    if (contact.id && /@c\.us$/i.test(contact.id._serialized || '')) {
                         return contact.id._serialized;
                     }
                 }
             }
             if (typeof client.getChatById === 'function') {
                 const lidChat = await client.getChatById(`${digits}@lid`).catch(() => null);
-                if (lidChat && lidChat.id && lidChat.id._serialized) {
+                if (lidChat && lidChat.id && /@c\.us$/i.test(lidChat.id._serialized || '')) {
                     return lidChat.id._serialized;
                 }
             }
@@ -2057,9 +2060,14 @@ async function resolveDestinationChatId(client, phone) {
         throw err;
     }
 
-    // 14-15 digit raw identifiers without contact resolution default to @lid
+    // A 14-15 digit value without a resolved c.us JID is an internal LID,
+    // not a number we can safely start a new conversation with.  Sending it
+    // to whatsapp-web.js causes its internal getChat() call to throw.
     if (digits.length >= 14) {
-        return `${digits}@lid`;
+        const err = new Error('Recipient WhatsApp LID could not be resolved to a sendable phone number. Update this contact with its full phone number, including country code.');
+        err.code = 'RECIPIENT_UNRESOLVABLE';
+        err.status = 400;
+        throw err;
     }
 
     return `${digits}@c.us`;

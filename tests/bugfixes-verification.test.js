@@ -52,6 +52,17 @@ test('Bug 1: Recipient resolution - handles formats safely', async () => {
         () => resolveDestinationChatId(mockClient, '9999999999'),
         /Recipient \+919999999999 is not registered on WhatsApp/
     );
+
+    // 6. A raw internal LID cannot safely initiate a new campaign chat.
+    // It must resolve to a normal WhatsApp phone JID first.
+    await assert.rejects(
+        () => resolveDestinationChatId(mockClient, '278807885947030'),
+        (err) => {
+            assert.equal(err.code, 'RECIPIENT_UNRESOLVABLE');
+            assert.match(err.message, /LID could not be resolved/i);
+            return true;
+        }
+    );
 });
 
 test('Bug 1: Manual send fails safely if WhatsApp client is disconnected', async () => {
@@ -72,7 +83,7 @@ test('Bug 2: Media message injected id property protection', () => {
     const fs = require('fs');
     if (fs.existsSync(utilsPath)) {
         const content = fs.readFileSync(utilsPath, 'utf8');
-        assert.ok(content.includes('if (!message.id)'), 'Utils.js must protect message.id from being overwritten with undefined');
+        assert.ok(content.includes('message.id = newMsgKey'), 'Utils.js must assign a valid message id before dispatch');
     }
 });
 

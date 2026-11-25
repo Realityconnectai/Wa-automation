@@ -1,3 +1,4 @@
+
 const express = require('express');
 const router = express.Router();
 
@@ -175,7 +176,7 @@ router.post('/login', loginIpLimiter, loginAccountLimiter, asyncHandler(async (r
     await touchLastLogin(user.id);
     const refreshToken = createSessionToken(user, 'refresh');
     setSessionCookie(res, refreshToken);
-    
+
     const accessToken = createSessionToken(user, 'access');
 
     const loggedInUser = await getUserById(user.id);
@@ -246,7 +247,7 @@ router.post('/change-password', requireAuth, passwordChangeLimiter, asyncHandler
     revokeAllSessionsForUser(req.user.id);
     revokeSession(req, res);
     const updatedUser = await getUserById(req.user.id);
-    
+
     const newRefreshToken = createSessionToken(updatedUser, 'refresh');
     setSessionCookie(res, newRefreshToken);
     const newAccessToken = createSessionToken(updatedUser, 'access');
