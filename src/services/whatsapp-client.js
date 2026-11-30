@@ -1098,20 +1098,20 @@ function attachHandlers(userId, s, client, gen) {
         // Re-arm initWatchdog during post-scan sync so a stalled loading_screen
         // or authenticated state recovers automatically instead of hanging forever.
         if (!s.initWatchdog && !s.isConnected && !s.userDisconnected) {
-            tracker.logTimer('initWatchdog', 'armed', '95s (sync)');
+            tracker.logTimer('initWatchdog', 'armed', '120s (sync)');
             s.initWatchdog = setTimeout(async () => {
                 if (!isCurrent()) return;
                 s.initWatchdog = null;
                 tracker.logTimer('initWatchdog', 'fired');
                 if (!s.isConnected && !s.currentQR && !s.userDisconnected) {
-                    console.warn(`🐕 [user ${userId}] Sync watchdog: client did not reach ready in 95s — restarting session.`);
+                    console.warn(`🐕 [user ${userId}] Sync watchdog: client did not reach ready in 120s — restarting session.`);
                     s.isInitializing = false;
                     s.lastError = 'WhatsApp sync timed out; reconnecting automatically.';
                     await safeDestroyClient(s);
                     broadcastSSE(userId, { type: 'reconnecting', error: s.lastError });
                     await scheduleRestart(userId, 5000);
                 }
-            }, 95000);
+            }, 120000);
             s.initWatchdog.unref?.();
         }
         broadcastSSE(userId, { type: 'loading_screen', percent, message: message || 'syncing' });
@@ -1132,6 +1132,25 @@ function attachHandlers(userId, s, client, gen) {
         s.currentQR = null;
         s.isInitializing = false;
         if (s.qrTimeout) { clearTimeout(s.qrTimeout); s.qrTimeout = null; tracker.logTimer('qrTimeout', 'cleared'); }
+        // Give post-auth chat store hydration a fresh 95s window before sync watchdog fires
+        if (s.initWatchdog) { clearTimeout(s.initWatchdog); s.initWatchdog = null; tracker.logTimer('initWatchdog', 'cleared'); }
+        if (!s.isConnected && !s.userDisconnected) {
+            tracker.logTimer('initWatchdog', 'armed', '95s (post-auth)');
+            s.initWatchdog = setTimeout(async () => {
+                if (!isCurrent()) return;
+                s.initWatchdog = null;
+                tracker.logTimer('initWatchdog', 'fired');
+                if (!s.isConnected && !s.currentQR && !s.userDisconnected) {
+                    console.warn(`🐕 [user ${userId}] Post-auth watchdog: client did not reach ready in 95s — restarting session.`);
+                    s.isInitializing = false;
+                    s.lastError = 'WhatsApp sync timed out; reconnecting automatically.';
+                    await safeDestroyClient(s);
+                    broadcastSSE(userId, { type: 'reconnecting', error: s.lastError });
+                    await scheduleRestart(userId, 5000);
+                }
+            }, 95000);
+            s.initWatchdog.unref?.();
+        }
         broadcastSSE(userId, { type: 'authenticated' });
     });
 

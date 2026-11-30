@@ -125,6 +125,8 @@ function isNonFatalRejection(err) {
         msg.includes('Protocol error') ||
         msg.includes('Session closed') ||
         msg.includes('Evaluation failed') ||
+        msg.includes('detached Frame') ||
+        msg.includes('Frame was detached') ||
         msg.includes('Cannot find context with specified id')
     );
 }
