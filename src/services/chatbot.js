@@ -126,20 +126,33 @@ function ruleMatches(rule, text) {
 async function safeReply(client, phone, responseText, msg = null, userId = null) {
     if (!responseText || !String(responseText).trim()) return;
 
-    // Show typing indicator
-    if (msg && client) {
+    // Show typing indicator (best-effort, capped at 500ms so it never stalls the reply)
+    if (msg && client && typeof msg.getChat === 'function') {
         try {
-            const chat = await msg.getChat();
-            await chat.sendStateTyping();
+            await Promise.race([
+                (async () => {
+                    const chat = await msg.getChat();
+                    if (chat && typeof chat.sendStateTyping === 'function') {
+                        await chat.sendStateTyping();
+                    }
+                })(),
+                new Promise(resolve => setTimeout(resolve, 500))
+            ]);
         } catch (e) {
-            // Typing state is cosmetic only — don't fail the reply over it
-            console.log('   ⚠️ Could not send typing state (non-fatal):', e.message?.split('\n')[0]);
+            // Typing state is cosmetic only — don't fail or stall the reply over it
         }
     }
 
-    // Random human-like delay between 1.5–3 seconds (skip or minimum if in test)
-    const delayMs = process.env.NODE_ENV === 'test' ? 10 : Math.floor(Math.random() * 1500) + 1500;
-    await new Promise(resolve => setTimeout(resolve, delayMs));
+    // Minimal natural pacing delay (default 0–250ms; override via CHATBOT_REPLY_DELAY_MS)
+    const configuredDelay = process.env.CHATBOT_REPLY_DELAY_MS != null
+        ? Math.max(0, parseInt(process.env.CHATBOT_REPLY_DELAY_MS, 10) || 0)
+        : null;
+    const delayMs = process.env.NODE_ENV === 'test'
+        ? 10
+        : (configuredDelay !== null ? configuredDelay : Math.floor(Math.random() * 250));
+    if (delayMs > 0) {
+        await new Promise(resolve => setTimeout(resolve, delayMs));
+    }
 
     // Send reply — prefer msg.reply() to avoid WhatsApp LID format issues, fallback to active client
     try {

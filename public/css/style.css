@@ -223,7 +223,7 @@ h1, h2, h3, h4 { font-family: var(--font-display); letter-spacing: -0.015em; }
 }
 
 .sidebar-header {
-    padding: 22px 20px 18px;
+    padding: 20px 26px 18px;
     border-bottom: 1px solid rgba(255, 253, 246, 0.10);
 }
 
@@ -245,12 +245,15 @@ h1, h2, h3, h4 { font-family: var(--font-display); letter-spacing: -0.015em; }
     height: 38px;
     flex-shrink: 0;
     box-sizing: border-box;
-    padding: 3px;
+    padding: 4px;
+    line-height: 1;
+    overflow: hidden;
 }
 .rc-emblem-img {
     width: 100%;
     height: 100%;
     object-fit: contain;
+    object-position: center;
     display: block;
 }
 .rc-emblem-badge-sidebar {
@@ -261,10 +264,10 @@ h1, h2, h3, h4 { font-family: var(--font-display); letter-spacing: -0.015em; }
     box-shadow: 0 3px 12px rgba(0, 0, 0, 0.16);
 }
 .rc-emblem-badge-mobile {
-    width: 34px;
-    height: 34px;
-    border-radius: 8px;
-    padding: 3px;
+    width: 38px;
+    height: 38px;
+    border-radius: 10px;
+    padding: 4px;
 }
 .sidebar-brand-emblem {
     display: flex;

@@ -9,18 +9,38 @@ let currentSection = 'dashboard';
 let CURRENT_USER = null;
 let CURRENT_ACCESS_TOKEN = null;
 
+let _refreshPromise = null;
+let _proactiveRefreshTimer = null;
+
 async function refreshSession() {
-    try {
-        const res = await fetch('/api/auth/refresh', { method: 'POST', credentials: 'include' });
-        if (res.ok) {
-            const data = await res.json();
-            if (data.accessToken) {
-                CURRENT_ACCESS_TOKEN = data.accessToken;
-                return true;
+    if (_refreshPromise) return _refreshPromise;
+    _refreshPromise = (async () => {
+        try {
+            const res = await fetch('/api/auth/refresh', { method: 'POST', credentials: 'include' });
+            if (res.ok) {
+                const data = await res.json();
+                if (data.accessToken) {
+                    CURRENT_ACCESS_TOKEN = data.accessToken;
+                    return true;
+                }
             }
+        } catch (e) {}
+        return false;
+    })();
+    try {
+        return await _refreshPromise;
+    } finally {
+        _refreshPromise = null;
+    }
+}
+
+function startProactiveTokenRefresh() {
+    if (_proactiveRefreshTimer) return;
+    _proactiveRefreshTimer = setInterval(() => {
+        if (document.visibilityState !== 'hidden') {
+            refreshSession();
         }
-    } catch (e) {}
-    return false;
+    }, 12 * 60 * 1000);
 }
 
 // ─── Auth gate ──────────────────────────────────────────────
@@ -35,13 +55,21 @@ async function checkAuth() {
                 return false;
             }
         }
-        const res = await fetch('/api/auth/me', {
+        let res = await fetch('/api/auth/me', {
+            credentials: 'include',
             headers: { 'Authorization': `Bearer ${CURRENT_ACCESS_TOKEN}` }
         });
+        if (res.status === 401 && await refreshSession()) {
+            res = await fetch('/api/auth/me', {
+                credentials: 'include',
+                headers: { 'Authorization': `Bearer ${CURRENT_ACCESS_TOKEN}` }
+            });
+        }
         if (!res.ok) {
             window.location.href = '/login';
             return false;
         }
+        startProactiveTokenRefresh();
         const json = await res.json();
         CURRENT_USER = json.data;
 
@@ -76,6 +104,7 @@ async function api(endpoint, options = {}) {
         }
         
         let res = await fetch(`${API}${endpoint}`, {
+            credentials: 'include',
             ...options,
             headers
         });
@@ -85,6 +114,7 @@ async function api(endpoint, options = {}) {
             if (ok) {
                 headers['Authorization'] = `Bearer ${CURRENT_ACCESS_TOKEN}`;
                 res = await fetch(`${API}${endpoint}`, {
+                    credentials: 'include',
                     ...options,
                     headers
                 });
@@ -127,6 +157,7 @@ async function apiWithMeta(endpoint, options = {}) {
         }
         
         let res = await fetch(`${API}${endpoint}`, {
+            credentials: 'include',
             ...options,
             headers
         });
@@ -136,6 +167,7 @@ async function apiWithMeta(endpoint, options = {}) {
             if (ok) {
                 headers['Authorization'] = `Bearer ${CURRENT_ACCESS_TOKEN}`;
                 res = await fetch(`${API}${endpoint}`, {
+                    credentials: 'include',
                     ...options,
                     headers
                 });
@@ -4270,8 +4302,12 @@ function applyConnectionState(data) {
             document.getElementById('reconnectWaBtn')?.addEventListener('click', async () => {
                 reconnectDiv.innerHTML = `<div class="qr-loading">${Icon('loader', 'icon-inline')} Starting WhatsApp Client…</div>`;
                 try {
+                    if (!_qrEventSource || _qrEventSource.readyState === EventSource.CLOSED) {
+                        startSSE();
+                    }
                     await api('/api/whatsapp/connect', { method: 'POST' });
                     applyConnectionState({ type: 'loading' });
+                    startStatusPolling();
                 } catch (e) {
                     showToast(e.message || 'Failed to start connection', 'error');
                     applyConnectionState({ type: 'error', data: e.message });
@@ -4372,8 +4408,12 @@ function applyConnectionState(data) {
                         `;
                         document.getElementById('retryLoadingWaBtn')?.addEventListener('click', async () => {
                             try {
+                                if (!_qrEventSource || _qrEventSource.readyState === EventSource.CLOSED) {
+                                    startSSE();
+                                }
                                 await api('/api/whatsapp/connect', { method: 'POST' });
                                 applyConnectionState({ type: 'loading' });
+                                startStatusPolling();
                             } catch (e) {
                                 showToast(e.message || 'Retry failed', 'error');
                             }

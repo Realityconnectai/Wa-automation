@@ -146,12 +146,15 @@ img, svg { display: block; }
     height: 38px;
     flex-shrink: 0;
     box-sizing: border-box;
-    padding: 3px;
+    padding: 4px;
+    line-height: 1;
+    overflow: hidden;
 }
 .rc-emblem-img {
     width: 100%;
     height: 100%;
     object-fit: contain;
+    object-position: center;
     display: block;
 }
 .landing-nav .brand {
@@ -159,6 +162,7 @@ img, svg { display: block; }
     align-items: center;
     gap: 12px;
     text-decoration: none;
+    line-height: 1;
 }
 .landing-nav .brand-text {
     display: flex;
@@ -166,6 +170,7 @@ img, svg { display: block; }
     justify-content: center;
     align-items: flex-start;
     text-align: left;
+    gap: 3px;
 }
 .landing-nav .brand-title {
     display: block;
@@ -173,7 +178,7 @@ img, svg { display: block; }
     font-weight: 800;
     color: #FFFFFF;
     letter-spacing: -0.01em;
-    line-height: 1.15;
+    line-height: 1.1;
     margin: 0;
     padding: 0;
 }
@@ -184,24 +189,23 @@ img, svg { display: block; }
     letter-spacing: 0.08em;
     text-transform: uppercase;
     color: rgba(220, 252, 231, 0.85);
-    margin-top: 3px;
+    margin: 0;
     white-space: nowrap;
     line-height: 1;
     padding: 0;
 }
 .landing-nav .rc-emblem-badge {
-    width: 48px;
-    height: 48px;
+    width: 40px;
+    height: 40px;
     border-radius: 10px;
-    padding: 3px;
-}
-.landing-nav .rc-emblem-img {
-    width: 42px;
-    height: 42px;
+    padding: 4px;
 }
 @media (max-width: 600px) {
     .landing-nav .brand {
         gap: 9px;
+    }
+    .landing-nav .brand-text {
+        gap: 2px;
     }
     .landing-nav .brand-title {
         font-size: 16px;
@@ -209,17 +213,13 @@ img, svg { display: block; }
     .landing-nav .brand-tagline {
         font-size: 8px;
         letter-spacing: 0.06em;
-        margin-top: 2px;
+        margin: 0;
     }
     .landing-nav .rc-emblem-badge {
-        width: 40px;
-        height: 40px;
-        border-radius: 8px;
-        padding: 2px;
-    }
-    .landing-nav .rc-emblem-img {
         width: 36px;
         height: 36px;
+        border-radius: 8px;
+        padding: 3px;
     }
 }
 .rc-emblem-badge-lg {
@@ -230,15 +230,21 @@ img, svg { display: block; }
     box-shadow: 0 4px 14px rgba(0, 0, 0, 0.12);
 }
 .rc-emblem-badge-footer {
-    width: 38px;
-    height: 38px;
+    width: 40px;
+    height: 40px;
     border-radius: 10px;
-    padding: 3px;
+    padding: 4px;
 }
 .auth-brand-emblem-wrap {
+    display: flex;
+    align-items: center;
+    justify-content: flex-start;
     margin-bottom: 24px;
 }
 .auth-card-emblem-wrap {
+    display: flex;
+    align-items: center;
+    justify-content: flex-start;
     margin-bottom: 28px;
 }
 .nav-links { display: flex; align-items: center; gap: 30px; }
@@ -1804,10 +1810,10 @@ section.section { padding: clamp(64px, 8vw, 96px) 0; }
     margin-bottom: 32px;
 }
 .footer-brand { flex-direction: column; align-items: flex-start; gap: 16px; font-weight: 400; color: var(--text-on-dark-muted); }
-.footer-brand .brand { gap: 12px; }
-.footer-brand .brand-text { display: flex; flex-direction: column; }
-.footer-brand .brand-title { font-size: 1.05rem; font-weight: 800; color: #fff; line-height: 1.2; }
-.footer-brand .brand-tagline { font-size: .62rem; font-weight: 700; letter-spacing: .08em; color: var(--text-on-dark-muted); margin-top: 3px; }
+.footer-brand .brand { display: inline-flex; align-items: center; gap: 12px; line-height: 1; }
+.footer-brand .brand-text { display: flex; flex-direction: column; justify-content: center; align-items: flex-start; text-align: left; gap: 3px; }
+.footer-brand .brand-title { font-size: 1.05rem; font-weight: 800; color: #fff; line-height: 1.1; }
+.footer-brand .brand-tagline { font-size: .62rem; font-weight: 700; letter-spacing: .08em; color: var(--text-on-dark-muted); margin: 0; white-space: nowrap; line-height: 1; }
 .footer-tag-desc { margin: 0; max-width: 360px; font-size: .86rem; line-height: 1.6; }
 .footer-links { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 24px; }
 .footer-col { display: flex; flex-direction: column; gap: 10px; }
@@ -1942,8 +1948,7 @@ section.section { padding: clamp(64px, 8vw, 96px) 0; }
 
 /* ── Very small phones (≤ 360) ──────────────────────────────── */
 @media (max-width: 360px) {
-    .landing-nav .rc-emblem-badge { width: 36px; height: 36px; }
-    .landing-nav .rc-emblem-img { width: 32px; height: 32px; }
+    .landing-nav .rc-emblem-badge { width: 36px; height: 36px; padding: 3px; }
     .landing-nav .brand { gap: 8px; }
     .landing-nav .brand-title { font-size: 15px; }
     .landing-nav .brand-tagline { font-size: 7px; letter-spacing: .04em; }

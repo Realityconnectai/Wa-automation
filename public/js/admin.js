@@ -3,18 +3,38 @@ let CURRENT_ADMIN = null;
 let CURRENT_FILTER = 'all';
 let CURRENT_ACCESS_TOKEN = null;
 
+let _refreshPromise = null;
+let _proactiveRefreshTimer = null;
+
 async function refreshSession() {
-    try {
-        const res = await fetch('/api/auth/refresh', { method: 'POST', credentials: 'include' });
-        if (res.ok) {
-            const data = await res.json();
-            if (data.accessToken) {
-                CURRENT_ACCESS_TOKEN = data.accessToken;
-                return true;
+    if (_refreshPromise) return _refreshPromise;
+    _refreshPromise = (async () => {
+        try {
+            const res = await fetch('/api/auth/refresh', { method: 'POST', credentials: 'include' });
+            if (res.ok) {
+                const data = await res.json();
+                if (data.accessToken) {
+                    CURRENT_ACCESS_TOKEN = data.accessToken;
+                    return true;
+                }
             }
+        } catch (e) {}
+        return false;
+    })();
+    try {
+        return await _refreshPromise;
+    } finally {
+        _refreshPromise = null;
+    }
+}
+
+function startProactiveTokenRefresh() {
+    if (_proactiveRefreshTimer) return;
+    _proactiveRefreshTimer = setInterval(() => {
+        if (document.visibilityState !== 'hidden') {
+            refreshSession();
         }
-    } catch (e) {}
-    return false;
+    }, 12 * 60 * 1000);
 }
 
 document.addEventListener('DOMContentLoaded', async () => {
@@ -33,6 +53,11 @@ document.addEventListener('DOMContentLoaded', async () => {
     document.getElementById('editSaveBtn').addEventListener('click', saveEditModal);
     document.getElementById('editModalBackdrop').addEventListener('click', (e) => {
         if (e.target.id === 'editModalBackdrop') closeEditModal();
+    });
+    document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && document.getElementById('editModalBackdrop')?.classList.contains('show')) {
+            closeEditModal();
+        }
     });
 
     const viewPendingBtn = document.getElementById('viewPendingBtn');
@@ -307,10 +332,18 @@ async function checkAdminAuth() {
                 return false;
             }
         }
-        const res = await fetch('/api/auth/me', {
+        let res = await fetch('/api/auth/me', {
+            credentials: 'include',
             headers: { 'Authorization': `Bearer ${CURRENT_ACCESS_TOKEN}` }
         });
+        if (res.status === 401 && await refreshSession()) {
+            res = await fetch('/api/auth/me', {
+                credentials: 'include',
+                headers: { 'Authorization': `Bearer ${CURRENT_ACCESS_TOKEN}` }
+            });
+        }
         if (!res.ok) { window.location.href = '/login'; return false; }
+        startProactiveTokenRefresh();
         const json = await res.json();
         CURRENT_ADMIN = json.data;
         if (CURRENT_ADMIN.role !== 'admin') { window.location.href = '/app'; return false; }
@@ -338,13 +371,13 @@ async function api(path, options = {}) {
         headers['Authorization'] = `Bearer ${CURRENT_ACCESS_TOKEN}`;
     }
     
-    let res = await fetch(path, { ...options, headers });
+    let res = await fetch(path, { credentials: 'include', ...options, headers });
     
     if (res.status === 401) {
         const ok = await refreshSession();
         if (ok) {
             headers['Authorization'] = `Bearer ${CURRENT_ACCESS_TOKEN}`;
-            res = await fetch(path, { ...options, headers });
+            res = await fetch(path, { credentials: 'include', ...options, headers });
         } else {
             window.location.href = '/login';
             throw new Error('Not authenticated');
@@ -375,7 +408,7 @@ async function loadPlatformStats() {
             <div class="admin-stat-card">
                 <span class="admin-stat-icon stat-${c.color}">${Icon(c.icon)}</span>
                 <span>
-                    <span class="num">${c.num.toLocaleString()}</span>
+                    <span class="num">${(Number(c.num) || 0).toLocaleString()}</span>
                     <span class="lbl">${c.lbl}</span>
                 </span>
             </div>
@@ -432,7 +465,9 @@ function renderUsers() {
             ? `<span class="pill pill-admin">${Icon('crown')} Admin</span>`
             : `<span class="pill pill-user">${Icon('user')} User</span>`;
         const wa = u.whatsapp || { connected: false, phone: null };
-        const waLabel = wa.connected ? `Connected${wa.phone ? ' · ' + wa.phone : ''}` : (wa.started ? 'Connecting…' : 'Not connected');
+        const waLabel = wa.connected
+            ? `Connected${wa.phone ? ' · ' + wa.phone : ''}`
+            : (wa.hibernated ? 'Hibernated' : (wa.qr ? 'QR Ready' : (wa.started || wa.initializing ? 'Connecting…' : 'Not connected')));
         const s = u.stats || {};
         const isSelf = CURRENT_ADMIN && u.id === CURRENT_ADMIN.id;
 
@@ -506,8 +541,8 @@ function renderUsers() {
 
 function formatDate(dateStr) {
     if (!dateStr) return '—';
-    const d = new Date(dateStr.replace(' ', 'T'));
-    if (isNaN(d.getTime())) return dateStr;
+    const d = new Date(String(dateStr).replace(' ', 'T'));
+    if (isNaN(d.getTime())) return String(dateStr);
     return d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
 }
 
@@ -528,7 +563,7 @@ async function approveUser(id) {
     try {
         await api(`/api/admin/users/${id}/approve`, { method: 'POST' });
         showToast(`Account approved for ${name} ✅ User can now log in.`, 'success');
-        await Promise.all([loadUsers(), loadPlatformStats()]);
+        await Promise.all([loadUsers(), loadPlatformStats(), loadDiagnostics()]);
     } catch (err) {
         showToast(err.message || 'Could not approve account', 'error');
     }
@@ -542,7 +577,7 @@ async function rejectUser(id) {
     try {
         await api(`/api/admin/users/${id}/reject`, { method: 'POST' });
         showToast(`Registration request declined for ${name}`, 'success');
-        await Promise.all([loadUsers(), loadPlatformStats()]);
+        await Promise.all([loadUsers(), loadPlatformStats(), loadDiagnostics()]);
     } catch (err) {
         showToast(err.message || 'Could not reject account', 'error');
     }
@@ -553,7 +588,7 @@ async function toggleStatus(id, newStatus) {
     try {
         await api(`/api/admin/users/${id}`, { method: 'PATCH', body: JSON.stringify({ status: newStatus }) });
         showToast(newStatus === 'active' ? 'Account activated' : 'Account suspended', 'success');
-        await Promise.all([loadUsers(), loadPlatformStats()]);
+        await Promise.all([loadUsers(), loadPlatformStats(), loadDiagnostics()]);
     } catch (err) {
         showToast(err.message || 'Could not update account', 'error');
     }
@@ -567,7 +602,7 @@ async function toggleWaAccess(id, newValue) {
     try {
         await api(`/api/admin/users/${id}`, { method: 'PATCH', body: JSON.stringify({ wa_enabled: newValue }) });
         showToast(enabling ? 'WhatsApp access granted ✅' : 'WhatsApp access revoked', 'success');
-        await loadUsers();
+        await Promise.all([loadUsers(), loadDiagnostics()]);
     } catch (err) {
         showToast(err.message || 'Could not update WhatsApp access', 'error');
     }
@@ -580,7 +615,7 @@ async function deleteUser(id) {
     try {
         await api(`/api/admin/users/${id}`, { method: 'DELETE' });
         showToast('Account deleted', 'success');
-        await Promise.all([loadUsers(), loadPlatformStats()]);
+        await Promise.all([loadUsers(), loadPlatformStats(), loadDiagnostics()]);
     } catch (err) {
         showToast(err.message || 'Could not delete account', 'error');
     }
@@ -590,11 +625,16 @@ async function deleteUser(id) {
 function openEditModal(id) {
     const u = ALL_USERS.find(x => x.id === id);
     if (!u) return;
+    const isSelf = CURRENT_ADMIN && u.id === CURRENT_ADMIN.id;
     document.getElementById('editUserId').value = u.id;
     document.getElementById('editBusinessName').value = u.business_name || '';
     document.getElementById('editOwnerName').value = u.owner_name || '';
-    document.getElementById('editStatus').value = u.status || 'active';
-    document.getElementById('editRole').value = u.role;
+    const statusEl = document.getElementById('editStatus');
+    const roleEl = document.getElementById('editRole');
+    statusEl.value = u.status || 'active';
+    roleEl.value = u.role;
+    statusEl.disabled = !!isSelf;
+    roleEl.disabled = !!isSelf;
     document.getElementById('editPlan').value = u.plan || 'free';
     document.getElementById('editMessageLimit').value = u.message_limit || 0;
     document.getElementById('editRuleLimit').value = u.rule_limit || 0;
@@ -607,23 +647,30 @@ function closeEditModal() {
 }
 
 async function saveEditModal() {
-    const id = document.getElementById('editUserId').value;
+    const id = parseInt(document.getElementById('editUserId').value, 10);
+    const isSelf = CURRENT_ADMIN && id === CURRENT_ADMIN.id;
+    const saveBtn = document.getElementById('editSaveBtn');
     const fields = {
         business_name: document.getElementById('editBusinessName').value.trim(),
         owner_name: document.getElementById('editOwnerName').value.trim(),
-        status: document.getElementById('editStatus').value,
-        role: document.getElementById('editRole').value,
         plan: document.getElementById('editPlan').value.trim() || 'free',
         message_limit: parseInt(document.getElementById('editMessageLimit').value, 10) || 0,
         rule_limit: parseInt(document.getElementById('editRuleLimit').value, 10) || 0
     };
+    if (!isSelf) {
+        fields.status = document.getElementById('editStatus').value;
+        fields.role = document.getElementById('editRole').value;
+    }
+    if (saveBtn) saveBtn.disabled = true;
     try {
         await api(`/api/admin/users/${id}`, { method: 'PATCH', body: JSON.stringify(fields) });
         showToast('Account updated', 'success');
         closeEditModal();
-        await Promise.all([loadUsers(), loadPlatformStats()]);
+        await Promise.all([loadUsers(), loadPlatformStats(), loadDiagnostics()]);
     } catch (err) {
         showToast(err.message || 'Could not save changes', 'error');
+    } finally {
+        if (saveBtn) saveBtn.disabled = false;
     }
 }
 
