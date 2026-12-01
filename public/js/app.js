@@ -4238,16 +4238,28 @@ function startStatusPolling() {
             const res = await api('/api/status');
             const s = res.data || res;
             if (s.connected) {
-                applyConnectionState({ type: 'ready', phone: s.phone });
+                applyConnectionState({
+                    type: 'ready',
+                    phone: s.phone,
+                    lastConnectedAt: s.lastConnectedAt,
+                    lastMessageReceivedAt: s.lastMessageReceivedAt,
+                    lastMessageSentAt: s.lastMessageSentAt,
+                    health: s.health
+                });
                 stopStatusPolling();
             } else if (s.qr) {
                 applyConnectionState({ type: 'qr', data: s.qr });
-            } else if (s.error) {
-                applyConnectionState({ type: 'error', data: s.error });
             } else if (s.state === 'reconnecting') {
-                applyConnectionState({ type: 'reconnecting', error: s.error });
+                applyConnectionState({
+                    type: 'reconnecting',
+                    error: s.error,
+                    attempt: s.reconnectAttempt,
+                    reason: s.lastDisconnectReason
+                });
             } else if (s.state === 'logged_out') {
                 applyConnectionState({ type: 'logged_out', error: s.error });
+            } else if (s.error) {
+                applyConnectionState({ type: 'error', data: s.error });
             } else if (s.state === 'disconnected' || s.disconnected || !s.started) {
                 applyConnectionState({ type: 'disconnected' });
             } else if (s.initializing || s.state === 'connecting') {
@@ -4340,16 +4352,19 @@ function applyConnectionState(data) {
         hide(qrLoading); hide(qrImage); show(qrSuccess);
         if (statusDot)  statusDot.className  = 'status-dot connected';
         if (statusText) statusText.textContent = 'Connected';
+        const fmtTs = (ts) => ts ? new Date(ts).toLocaleTimeString() : '—';
         if (connInfo)   connInfo.innerHTML   = `
             <p class="connected-text">${Icon('check-circle', 'icon-inline')}Connected to WhatsApp</p>
-            <p>Phone: ${escapeHtml(data.phone || '')}</p>`;
+            <p>Phone: ${escapeHtml(data.phone || '')}</p>
+            ${data.lastConnectedAt ? `<p class="text-muted text-xs">Connected: ${escapeHtml(fmtTs(data.lastConnectedAt))} · Last Rx: ${escapeHtml(fmtTs(data.lastMessageReceivedAt))} · Last Tx: ${escapeHtml(fmtTs(data.lastMessageSentAt))}</p>` : ''}`;
 
     } else if (data.type === 'reconnecting') {
         hide(qrImage); hide(qrSuccess); show(qrLoading);
-        if (qrLoading) qrLoading.textContent = 'Reconnecting to WhatsApp… Please wait.';
+        const attemptLabel = data.attempt ? ` (attempt #${data.attempt})` : '';
+        if (qrLoading) qrLoading.textContent = `Connection interrupted. Automatically attempting to reconnect${attemptLabel}…`;
         if (statusDot)  statusDot.className  = 'status-dot demo';
         if (statusText) statusText.textContent = 'Reconnecting…';
-        if (connInfo)   connInfo.innerHTML   = `<p class="text-warning">${Icon('refresh-cw', 'icon-inline')} Reconnecting WhatsApp session…</p>`;
+        if (connInfo)   connInfo.innerHTML   = `<p class="text-warning">${Icon('refresh-cw', 'icon-inline')} Connection interrupted. Automatically attempting to reconnect${escapeHtml(attemptLabel)}…</p>`;
 
     } else if (data.type === 'authenticated') {
         hide(qrLoading); hide(qrImage); hide(qrSuccess);
@@ -4370,8 +4385,8 @@ function applyConnectionState(data) {
         hide(qrLoading); hide(qrImage); hide(qrSuccess);
         if (statusDot)  statusDot.className  = 'status-dot error';
         if (statusText) statusText.textContent = 'Logged Out';
-        if (connInfo)   connInfo.innerHTML   = `<p class="text-error">${Icon('x-circle', 'icon-inline')}WhatsApp was logged out from the mobile app.</p>`;
-        renderReconnectBtn('WhatsApp was logged out from the phone.');
+        if (connInfo)   connInfo.innerHTML   = `<p class="text-error">${Icon('x-circle', 'icon-inline')}WhatsApp authentication required. Please scan the new QR code.</p>`;
+        renderReconnectBtn('WhatsApp authentication required. Please scan the new QR code.');
 
     } else if (data.type === 'error') {
         hide(qrLoading); hide(qrImage); hide(qrSuccess);

@@ -248,6 +248,12 @@ function newSessionState() {
         client: null,
         currentQR: null,
         isConnected: false,
+        connectionState: 'DISCONNECTED',
+        lastConnectedAt: null,
+        lastDisconnectedAt: null,
+        lastDisconnectReason: null,
+        lastMessageReceivedAt: null,
+        lastMessageSentAt: null,
         sseClients: [],
         keepAliveTimer: null,
         watchdogTimer: null,
@@ -1083,8 +1089,11 @@ function attachHandlers(userId, s, client, gen) {
         }
 
         try {
-            s.currentQR = await qrcode.toDataURL(qr);
+            const qrDataUrl = await qrcode.toDataURL(qr);
+            if (!isCurrent() || s.destroyed || s.userDisconnected) return;
+            s.currentQR = qrDataUrl;
             s.isInitializing = false;
+            s.connectionState = 'QR_REQUIRED';
             // Tenant-scoped: only this account's listeners receive it.
             broadcastSSE(userId, { type: 'qr', data: s.currentQR });
         } catch (err) {
@@ -1103,24 +1112,13 @@ function attachHandlers(userId, s, client, gen) {
             s.qrTimeout = null;
             tracker.logTimer('qrTimeout', 'cleared', 'loading_screen sync started');
         }
-        // Re-arm initWatchdog during post-scan sync so a stalled loading_screen
-        // or authenticated state recovers automatically instead of hanging forever.
-        if (!s.initWatchdog && !s.isConnected && !s.userDisconnected) {
-            tracker.logTimer('initWatchdog', 'armed', '120s (sync)');
-            s.initWatchdog = setTimeout(async () => {
-                if (!isCurrent()) return;
-                s.initWatchdog = null;
-                tracker.logTimer('initWatchdog', 'fired');
-                if (!s.isConnected && !s.currentQR && !s.userDisconnected) {
-                    console.warn(`🐕 [user ${userId}] Sync watchdog: client did not reach ready in 120s — restarting session.`);
-                    s.isInitializing = false;
-                    s.lastError = 'WhatsApp sync timed out; reconnecting automatically.';
-                    await safeDestroyClient(s);
-                    broadcastSSE(userId, { type: 'reconnecting', error: s.lastError });
-                    await scheduleRestart(userId, 5000);
-                }
-            }, 120000);
-            s.initWatchdog.unref?.();
+        if (s.initWatchdog) {
+            clearTimeout(s.initWatchdog);
+            s.initWatchdog = null;
+            tracker.logTimer('initWatchdog', 'cleared', 'loading_screen sync started');
+        }
+        if (!s.isConnected && !s.userDisconnected) {
+            s.connectionState = 'AUTHENTICATING';
         }
         broadcastSSE(userId, { type: 'loading_screen', percent, message: message || 'syncing' });
     });
@@ -1129,7 +1127,12 @@ function attachHandlers(userId, s, client, gen) {
         if (!isCurrent()) return;
         console.log(`🔄 [user ${userId}] WhatsApp State: ${state}`);
         tracker.log('CHANGE_STATE', `state=${state}`);
-        if (state === 'CONNECTED') {
+        if (state === 'UNPAIRED' || state === 'UNPAIRED_IDLE') {
+            s.isConnected = false;
+            s.connectionState = 'LOGGED_OUT';
+            s.lastDisconnectedAt = Date.now();
+            s.lastDisconnectReason = state;
+        } else if (state === 'CONNECTED') {
             s.nonConnectedCount = 0;
             s.staleConnectedSince = null;
             s.transientKeepAliveFailures = 0;
@@ -1138,6 +1141,9 @@ function attachHandlers(userId, s, client, gen) {
                 s.restartTimer = null;
                 tracker.logTimer('restartTimer', 'cleared', 'state recovered to CONNECTED');
                 s.isConnected = true;
+                s.connectionState = 'CONNECTED';
+                s.lastConnectedAt = s.lastConnectedAt || Date.now();
+                s.lastDisconnectReason = null;
                 s.crashCount = 0;
                 s.lastError = null;
                 broadcastSSE(userId, { type: 'ready', phone: client.info?.wid?.user || 'unknown' });
@@ -1154,6 +1160,7 @@ function attachHandlers(userId, s, client, gen) {
         tracker.log('AUTHENTICATED');
         s.currentQR = null;
         s.isInitializing = false;
+        s.connectionState = 'AUTHENTICATED';
         if (s.qrTimeout) { clearTimeout(s.qrTimeout); s.qrTimeout = null; tracker.logTimer('qrTimeout', 'cleared'); }
         // Give post-auth chat store hydration a fresh 95s window before sync watchdog fires
         if (s.initWatchdog) { clearTimeout(s.initWatchdog); s.initWatchdog = null; tracker.logTimer('initWatchdog', 'cleared'); }
@@ -1184,6 +1191,9 @@ function attachHandlers(userId, s, client, gen) {
         console.log(`✅ [user ${userId}] WhatsApp Client is READY!`);
         tracker.onReady(client.info?.wid?.user || 'unknown');
         s.isConnected    = true;
+        s.connectionState = 'CONNECTED';
+        s.lastConnectedAt = Date.now();
+        s.lastDisconnectReason = null;
         s.isInitializing = false;
         s.isHibernated   = false;
         s.currentQR      = null;
@@ -1251,11 +1261,14 @@ function attachHandlers(userId, s, client, gen) {
                 if (state && state !== 'CONNECTED') {
                     if (!s.staleConnectedSince) s.staleConnectedSince = Date.now();
                     s.nonConnectedCount = (s.nonConnectedCount || 0) + 1;
-                    if (s.nonConnectedCount >= 4 || (Date.now() - s.staleConnectedSince >= 60000)) {
-                        console.warn(`⚠️ [user ${userId}] WhatsApp state has been ${state} for >=60s — scheduling reconnect.`);
+                    if (s.nonConnectedCount >= 3 || (Date.now() - s.staleConnectedSince >= 45000)) {
+                        console.warn(`⚠️ [user ${userId}] WhatsApp state has been ${state} for >=45s — scheduling reconnect.`);
                         s.nonConnectedCount = 0;
                         s.staleConnectedSince = null;
                         s.isConnected = false;
+                        s.connectionState = 'RECONNECTING';
+                        s.lastDisconnectedAt = Date.now();
+                        s.lastDisconnectReason = `state_${state}`;
                         await scheduleRestart(userId, 5000);
                     }
                 } else if (state === 'CONNECTED') {
@@ -1268,11 +1281,14 @@ function attachHandlers(userId, s, client, gen) {
                 const msg = e.message || '';
                 if (!s.staleConnectedSince) s.staleConnectedSince = Date.now();
                 s.transientKeepAliveFailures = (s.transientKeepAliveFailures || 0) + 1;
-                if (s.transientKeepAliveFailures >= 4 || (Date.now() - s.staleConnectedSince >= 60000)) {
+                if (s.transientKeepAliveFailures >= 3 || (Date.now() - s.staleConnectedSince >= 45000)) {
                     s.transientKeepAliveFailures = 0;
                     s.staleConnectedSince = null;
                     s.isConnected = false;
-                    console.warn(`⚠️ [user ${userId}] Keep-alive failed >=60s (${msg.split('\n')[0]}) — reconnecting.`);
+                    s.connectionState = 'RECONNECTING';
+                    s.lastDisconnectedAt = Date.now();
+                    s.lastDisconnectReason = `keepalive_${msg.split('\n')[0]}`;
+                    console.warn(`⚠️ [user ${userId}] Keep-alive failed >=45s (${msg.split('\n')[0]}) — reconnecting.`);
                     await scheduleRestart(userId, 5000);
                 }
             } finally {
@@ -1305,6 +1321,9 @@ function attachHandlers(userId, s, client, gen) {
         s.isConnected    = false;
         s.isInitializing = false;
         s.currentQR      = null;
+        s.connectionState = 'AUTH_FAILURE';
+        s.lastDisconnectedAt = Date.now();
+        s.lastDisconnectReason = String(msg || 'auth_failure');
         s.lastError = 'WhatsApp authentication failed. You may need to scan the QR code again.';
         clearTimers(s);
         // Stale auth credentials on disk rejected by WhatsApp — wipe auth so next attempt gets a clean QR
@@ -1324,15 +1343,19 @@ function attachHandlers(userId, s, client, gen) {
         s.isConnected    = false;
         s.isInitializing = false;
         s.currentQR      = null;
+        s.lastDisconnectedAt = Date.now();
+        s.lastDisconnectReason = String(reason || 'transient');
         clearTimers(s);
 
         if (s.userDisconnected || s.destroyed) {
+            s.connectionState = 'DISCONNECTED';
             console.log(`ℹ️ [user ${userId}] Client disconnected following manual action — no auto-reconnect.`);
             return;
         }
 
         if (reason === 'LOGOUT') {
             s.userDisconnected = true;
+            s.connectionState = 'LOGGED_OUT';
             s.lastError = 'WhatsApp was logged out from the phone.';
             const authDir = authDataPath(userId);
             try {
@@ -1434,6 +1457,7 @@ function attachHandlers(userId, s, client, gen) {
 
             // Mark the session as active so the hibernation timer is re-armed.
             s.lastActivityAt = Date.now();
+            s.lastMessageReceivedAt = s.lastActivityAt;
             armHibernationTimer(userId);
 
             let contactName = '';
@@ -1591,6 +1615,9 @@ async function destroyClientForUser(userId, { wipeAuth = false, markUserDisconne
     s.isConnected = false;
     s.isInitializing = false;
     s.currentQR = null;
+    s.connectionState = 'DISCONNECTED';
+    s.lastDisconnectedAt = Date.now();
+    s.lastDisconnectReason = wipeAuth ? 'explicit_logout' : (markUserDisconnected ? 'manual_disconnect' : 'shutdown');
     if (markUserDisconnected) {
         s.crashCount = 0;
         const saved = await persistReliabilityState(userId, s, 'explicit_disconnect', { allowDestroyed: true });
@@ -1793,6 +1820,7 @@ function getStatus(userId) {
     const s = getSession(Number(userId), false);
     if (!s) return {
         state: 'disconnected',
+        connectionState: 'DISCONNECTED',
         connected: false,
         phone: null,
         started: false,
@@ -1800,6 +1828,13 @@ function getStatus(userId) {
         hibernated: false,
         disconnected: true,
         error: null,
+        reconnectAttempt: 0,
+        lastConnectedAt: null,
+        lastDisconnectedAt: null,
+        lastDisconnectReason: null,
+        lastMessageReceivedAt: null,
+        lastMessageSentAt: null,
+        health: { staleSince: null, memoryMb: Math.round(process.memoryUsage().rss / (1024 * 1024)) },
         qr: null,
         rateLimitedUntil: null
     };
@@ -1833,7 +1868,7 @@ function getStatus(userId) {
     }
 
     let isEffectivelyConnected = s.isConnected;
-    if (s.isConnected && s.staleConnectedSince && (Date.now() - s.staleConnectedSince >= 60000)) {
+    if (s.isConnected && s.staleConnectedSince && (Date.now() - s.staleConnectedSince >= 35000)) {
         isEffectivelyConnected = false;
     }
 
@@ -1846,14 +1881,23 @@ function getStatus(userId) {
         state = 'reconnecting';
     } else if (s.isInitializing) {
         state = 'connecting';
+    } else if (s.connectionState === 'LOGGED_OUT') {
+        state = 'logged_out';
     } else if (s.userDisconnected) {
         state = 'disconnected';
     } else if (s.lastError || (s.isConnected && !isEffectivelyConnected)) {
         state = 'error';
     }
 
+    let connectionState = s.connectionState || 'DISCONNECTED';
+    if (isEffectivelyConnected) connectionState = 'CONNECTED';
+    else if (s.currentQR) connectionState = 'QR_REQUIRED';
+    else if (s.restartTimer) connectionState = 'RECONNECTING';
+    else if (s.isInitializing) connectionState = 'INITIALIZING';
+
     return {
         state,
+        connectionState,
         connected: isEffectivelyConnected,
         phone: isEffectivelyConnected && s.client?.info ? s.client.info.wid.user : null,
         started: !!(s.client || s.isInitializing),
@@ -1861,6 +1905,16 @@ function getStatus(userId) {
         hibernated: !!s.isHibernated,
         disconnected: !!s.userDisconnected,
         error: s.lastError || null,
+        reconnectAttempt: s.crashCount || 0,
+        lastConnectedAt: s.lastConnectedAt || null,
+        lastDisconnectedAt: s.lastDisconnectedAt || null,
+        lastDisconnectReason: s.lastDisconnectReason || null,
+        lastMessageReceivedAt: s.lastMessageReceivedAt || null,
+        lastMessageSentAt: s.lastMessageSentAt || null,
+        health: {
+            staleSince: s.staleConnectedSince || null,
+            memoryMb: Math.round(process.memoryUsage().rss / (1024 * 1024))
+        },
         rateLimitedUntil: s.upstreamRateLimitedUntil > Date.now() ? s.upstreamRateLimitedUntil : null,
         // Expose QR data URL so the frontend can fetch it via REST polling
         // when the SSE stream is blocked by a cloud load balancer / proxy.
@@ -2141,13 +2195,19 @@ async function sendTextMessage(userId, phone, text) {
     }
     const chatId = await resolveDestinationChatId(s.client, phone);
     try {
-        return await s.client.sendMessage(chatId, String(text));
+        const res = await s.client.sendMessage(chatId, String(text));
+        s.lastMessageSentAt = Date.now();
+        s.lastActivityAt = s.lastMessageSentAt;
+        return res;
     } catch (err) {
         // If "No LID for user" occurs when sending to @c.us for an LID contact, retry with @lid
         if (/No LID for user/i.test(err.message) && chatId.endsWith('@c.us')) {
             const digits = chatId.replace(/\D/g, '');
             if (digits.length >= 14) {
-                return await s.client.sendMessage(`${digits}@lid`, String(text));
+                const res = await s.client.sendMessage(`${digits}@lid`, String(text));
+                s.lastMessageSentAt = Date.now();
+                s.lastActivityAt = s.lastMessageSentAt;
+                return res;
             }
         }
         throw err;
@@ -2184,12 +2244,18 @@ async function sendMediaMessage(userId, phone, { base64Data, mimeType, fileName,
         opts.sendMediaAsDocument = true;
     }
     try {
-        return await s.client.sendMessage(chatId, media, opts);
+        const res = await s.client.sendMessage(chatId, media, opts);
+        s.lastMessageSentAt = Date.now();
+        s.lastActivityAt = s.lastMessageSentAt;
+        return res;
     } catch (err) {
         if (/No LID for user/i.test(err.message) && chatId.endsWith('@c.us')) {
             const digits = chatId.replace(/\D/g, '');
             if (digits.length >= 14) {
-                return await s.client.sendMessage(`${digits}@lid`, media, opts);
+                const res = await s.client.sendMessage(`${digits}@lid`, media, opts);
+                s.lastMessageSentAt = Date.now();
+                s.lastActivityAt = s.lastMessageSentAt;
+                return res;
             }
         }
         throw err;
