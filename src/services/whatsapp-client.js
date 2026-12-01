@@ -704,7 +704,11 @@ async function processInitQueue() {
         const msg = err && err.message ? err.message : String(err);
         console.error(`❌ [user ${userId}] client.initialize() error:`, msg);
         s.isInitializing = false;
-        const failureClass = hasActiveUpstreamRateLimit(s) ? 'upstream_rate_limited' : 'generic';
+        const failureClass = hasActiveUpstreamRateLimit(s)
+            ? 'upstream_rate_limited'
+            : (/execution context was destroyed|most likely because of a navigation|detached frame/i.test(msg)
+                ? 'nav_reload'
+                : 'generic');
         s.lastError = failureClass === 'upstream_rate_limited'
             ? 'WhatsApp is temporarily rate limiting this server. A retry has been scheduled.'
             : `WhatsApp launch error: ${msg.split('\n')[0]}`;
@@ -712,7 +716,7 @@ async function processInitQueue() {
         if (s.gen !== gen || s.destroyed || s.userDisconnected) return;
         clearStaleLocks(userId);
         broadcastSSE(userId, { type: 'error', data: s.lastError });
-        await scheduleRestart(userId, 12000, failureClass);
+        await scheduleRestart(userId, failureClass === 'nav_reload' ? 2000 : 12000, failureClass);
     } finally {
         if (initializeTimeout !== undefined) clearTimeout(initializeTimeout);
         isInitializingAnyClient = false;
@@ -940,6 +944,7 @@ async function initWhatsAppClient(userId, options = {}) {
             restartOnAuthFail: true,
             takeoverOnConflict: true,
             takeoverTimeoutMs: 0,
+            authTimeoutMs: 60000,
             // Keep Chromium's genuine platform identity; whatsapp-web.js skips
             // both its default UA argument and page-level override for false.
             userAgent: false,
