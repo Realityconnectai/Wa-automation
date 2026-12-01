@@ -1121,6 +1121,21 @@ function attachHandlers(userId, s, client, gen) {
         if (!isCurrent()) return;
         console.log(`🔄 [user ${userId}] WhatsApp State: ${state}`);
         tracker.log('CHANGE_STATE', `state=${state}`);
+        if (state === 'CONNECTED') {
+            s.nonConnectedCount = 0;
+            s.staleConnectedSince = null;
+            s.transientKeepAliveFailures = 0;
+            if (s.restartTimer && !s.destroyed && !s.userDisconnected) {
+                clearTimeout(s.restartTimer);
+                s.restartTimer = null;
+                tracker.logTimer('restartTimer', 'cleared', 'state recovered to CONNECTED');
+                s.isConnected = true;
+                s.crashCount = 0;
+                s.lastError = null;
+                broadcastSSE(userId, { type: 'ready', phone: client.info?.wid?.user || 'unknown' });
+                return;
+            }
+        }
         broadcastSSE(userId, { type: 'change_state', state });
     });
 

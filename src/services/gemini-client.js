@@ -236,6 +236,12 @@ async function callGeminiWithRetry(userId, requestFn, label = 'Gemini call') {
                     throw e;
                 }
 
+                // If a model is overloaded (503 UNAVAILABLE / high demand), move immediately
+                // to the next fallback model instead of burning 30s retrying the same one.
+                if (/\b503\b|UNAVAILABLE|high demand/i.test(String(err?.message || err))) {
+                    break;
+                }
+
                 if (attempt < MAX_RETRIES && isRetryableError(err)) {
                     // Exponential backoff with jitter. The jitter matters when
                     // several tenants hit the same 429 window: without it they
