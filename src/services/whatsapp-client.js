@@ -259,6 +259,7 @@ function newSessionState() {
         watchdogTimer: null,
         hibernationTimer: null,
         initWatchdog: null,
+        syncWatchdog: null,
         cooldownRecoveryTimer: null,
         isInitializing: false,
         isQueuedForInit: false,
@@ -395,6 +396,7 @@ function clearTimers(s) {
     if (s.restartTimer)     { clearTimeout(s.restartTimer);     s.restartTimer     = null; tracker?.logTimer('restartTimer', 'cleared'); }
     if (s.hibernationTimer) { clearTimeout(s.hibernationTimer); s.hibernationTimer = null; tracker?.logTimer('hibernation', 'cleared'); }
     if (s.initWatchdog)     { clearTimeout(s.initWatchdog);     s.initWatchdog     = null; tracker?.logTimer('initWatchdog', 'cleared'); }
+    if (s.syncWatchdog)     { clearTimeout(s.syncWatchdog);     s.syncWatchdog     = null; tracker?.logTimer('syncWatchdog', 'cleared'); }
     if (s.cooldownRecoveryTimer) { clearTimeout(s.cooldownRecoveryTimer); s.cooldownRecoveryTimer = null; tracker?.logTimer('cooldownRecoveryTimer', 'cleared'); }
     if (s.qrTimeout)        { clearTimeout(s.qrTimeout);        s.qrTimeout        = null; tracker?.logTimer('qrTimeout', 'cleared'); }
 }
@@ -951,6 +953,8 @@ async function initWhatsAppClient(userId, options = {}) {
             takeoverOnConflict: true,
             takeoverTimeoutMs: 0,
             authTimeoutMs: 60000,
+            deviceName: process.env.WA_DEVICE_NAME || 'RealityConnect',
+            browserName: process.env.WA_BROWSER_NAME || 'Chrome',
             // Keep Chromium's genuine platform identity; whatsapp-web.js skips
             // both its default UA argument and page-level override for false.
             userAgent: false,
@@ -1117,8 +1121,26 @@ function attachHandlers(userId, s, client, gen) {
             s.initWatchdog = null;
             tracker.logTimer('initWatchdog', 'cleared', 'loading_screen sync started');
         }
-        if (!s.isConnected && !s.userDisconnected) {
+        if (s.syncWatchdog) {
+            clearTimeout(s.syncWatchdog);
+            s.syncWatchdog = null;
+        }
+        if (!s.isConnected && !s.userDisconnected && !s.destroyed) {
             s.connectionState = 'AUTHENTICATING';
+            s.syncWatchdog = setTimeout(async () => {
+                if (!isCurrent()) return;
+                s.syncWatchdog = null;
+                tracker.logTimer('syncWatchdog', 'fired');
+                if (!s.isConnected && !s.currentQR && !s.userDisconnected && !s.destroyed) {
+                    console.warn(`🐕 [user ${userId}] Sync watchdog: loading_screen stalled for 90s — restarting session.`);
+                    s.isInitializing = false;
+                    s.lastError = 'WhatsApp sync stalled; reconnecting automatically.';
+                    await safeDestroyClient(s);
+                    broadcastSSE(userId, { type: 'reconnecting', error: s.lastError });
+                    await scheduleRestart(userId, 3000, 'nav_reload');
+                }
+            }, 90000);
+            s.syncWatchdog.unref?.();
         }
         broadcastSSE(userId, { type: 'loading_screen', percent, message: message || 'syncing' });
     });
@@ -1162,6 +1184,7 @@ function attachHandlers(userId, s, client, gen) {
         s.isInitializing = false;
         s.connectionState = 'AUTHENTICATED';
         if (s.qrTimeout) { clearTimeout(s.qrTimeout); s.qrTimeout = null; tracker.logTimer('qrTimeout', 'cleared'); }
+        if (s.syncWatchdog) { clearTimeout(s.syncWatchdog); s.syncWatchdog = null; tracker.logTimer('syncWatchdog', 'cleared'); }
         // Give post-auth chat store hydration a fresh 95s window before sync watchdog fires
         if (s.initWatchdog) { clearTimeout(s.initWatchdog); s.initWatchdog = null; tracker.logTimer('initWatchdog', 'cleared'); }
         if (!s.isConnected && !s.userDisconnected) {
@@ -1211,6 +1234,7 @@ function attachHandlers(userId, s, client, gen) {
             broadcastSSE(userId, { type: 'error', data: s.lastError });
         }
         if (s.initWatchdog) { clearTimeout(s.initWatchdog); s.initWatchdog = null; tracker.logTimer('initWatchdog', 'cleared'); }
+        if (s.syncWatchdog) { clearTimeout(s.syncWatchdog); s.syncWatchdog = null; tracker.logTimer('syncWatchdog', 'cleared'); }
         if (s.qrTimeout) { clearTimeout(s.qrTimeout); s.qrTimeout = null; tracker.logTimer('qrTimeout', 'cleared'); }
 
         try {
