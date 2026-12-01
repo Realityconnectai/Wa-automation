@@ -1286,7 +1286,7 @@ router.get('/crm/agents/workload', asyncHandler(async (req, res) => {
     res.json({ success: true, agents: workload, data: workload });
 }));
 
-router.post('/crm/agents', writeLimiter, requireDurableWrite, requireManagerOrAdmin, asyncHandler(async (req, res) => {
+router.post('/crm/agents', writeLimiter, requireDurableWrite, asyncHandler(async (req, res) => {
     const uid = req.user.id;
     const body = req.body || {};
     const agent = await leadAssignment.createAgent(uid, {
@@ -1315,21 +1315,6 @@ router.put('/crm/agents/:id', writeLimiter, requireDurableWrite, asyncHandler(as
     const agentId = requireId(req.params.id, 'agent id');
     const body = req.body || {};
 
-    // Check permissions: manager/admin or agent updating their own status
-    const isManagerOrAdmin = req.user.role === 'admin' || req.user.role === 'manager';
-    if (!isManagerOrAdmin) {
-        const currentAgent = await leadAssignment.getAgentById(uid, agentId);
-        if (!currentAgent || (currentAgent.user_account_id !== uid && currentAgent.id !== uid)) {
-            return res.status(403).json({ success: false, error: 'Only admins and managers can perform this action' });
-        }
-        const keys = Object.keys(body);
-        const allowedAgentKeys = ['routing_status', 'status'];
-        const hasDisallowedKeys = keys.some(k => !allowedAgentKeys.includes(k));
-        if (hasDisallowedKeys) {
-            return res.status(403).json({ success: false, error: 'Agents can only update their own routing status' });
-        }
-    }
-
     const fields = {};
     if (body.name !== undefined) fields.name = requireString(body.name, 'name', { max: 200 });
     if (body.email !== undefined) fields.email = optionalString(body.email, 'email', 255);
@@ -1348,14 +1333,14 @@ router.put('/crm/agents/:id', writeLimiter, requireDurableWrite, asyncHandler(as
     res.json({ success: true, data: agent, agent });
 }));
 
-router.delete('/crm/agents/:id', writeLimiter, requireManagerOrAdmin, asyncHandler(async (req, res) => {
+router.delete('/crm/agents/:id', writeLimiter, asyncHandler(async (req, res) => {
     const result = await leadAssignment.deleteAgent(req.user.id, requireId(req.params.id, 'agent id'));
     if (!result.changes) return res.status(404).json({ success: false, error: 'Agent not found' });
     res.json({ success: true });
 }));
 
 // ─── Lead Assignment & SLA ─────────────────────────────────
-router.post('/crm/deals/:id/assign', writeLimiter, requireDurableWrite, requireManagerOrAdmin, asyncHandler(async (req, res) => {
+router.post('/crm/deals/:id/assign', writeLimiter, requireDurableWrite, asyncHandler(async (req, res) => {
     const uid = req.user.id;
     const dealId = requireId(req.params.id, 'deal id');
     const body = req.body || {};
