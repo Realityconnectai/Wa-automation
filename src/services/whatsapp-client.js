@@ -609,7 +609,7 @@ async function scheduleRestart(userId, baseDelayMs = 8000, failureClass = null) 
     // is applied before the cap so it cannot push a retry past the ceiling.
     // This prevents a WhatsApp-side outage from making sessions retry in
     // lockstep and hammer both WhatsApp and this server at the same instant.
-    const isFastReload = failureClass === 'nav_reload' && s.crashCount === 1;
+    const isFastReload = failureClass === 'nav_reload' && s.crashCount <= 2;
     const base = isFastReload ? Math.max(1000, Math.min(baseDelayMs, 5000)) : Math.max(baseDelayMs, 60000);
     const backoff = isFastReload
         ? base
@@ -1141,14 +1141,14 @@ function attachHandlers(userId, s, client, gen) {
                 s.syncWatchdog = null;
                 tracker.logTimer('syncWatchdog', 'fired');
                 if (!s.isConnected && !s.currentQR && !s.userDisconnected && !s.destroyed) {
-                    console.warn(`🐕 [user ${userId}] Sync watchdog: loading_screen stalled for 90s — restarting session.`);
+                    console.warn(`🐕 [user ${userId}] Sync watchdog: loading_screen stalled for 45s — restarting session.`);
                     s.isInitializing = false;
                     s.lastError = 'WhatsApp sync stalled; reconnecting automatically.';
                     await safeDestroyClient(s);
                     broadcastSSE(userId, { type: 'reconnecting', error: s.lastError });
                     await scheduleRestart(userId, 3000, 'nav_reload');
                 }
-            }, 90000);
+            }, 45000);
             s.syncWatchdog.unref?.();
         }
         broadcastSSE(userId, { type: 'loading_screen', percent, message: message || 'syncing' });
