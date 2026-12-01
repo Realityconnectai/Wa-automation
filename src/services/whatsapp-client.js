@@ -143,7 +143,7 @@ async function handlePageNavigation(userId, s, url, frame) {
                 tracker.log('NAV_CONFIRMED_FAILURE', `url="${url || ''}" reason="page_closed"`);
                 s.isConnected = false;
                 clearTimers(s);
-                s.restartSchedulingPromise = scheduleRestart(userId, 2000);
+                s.restartSchedulingPromise = scheduleRestart(userId, 2000, 'nav_reload');
                 s.restartSchedulingPromise.catch(err => console.error(JSON.stringify({ event: 'WA_RESTART_SCHEDULE_FAILED', userId, message: String(err?.message || err).slice(0, 300) })));
                 return;
             }
@@ -191,7 +191,7 @@ async function handlePageNavigation(userId, s, url, frame) {
             tracker.log('NAV_CONFIRMED_FAILURE', `url="${url || ''}" error="${(lastErr?.message || 'eval_failed').slice(0, 150)}"`);
             s.isConnected = false;
             clearTimers(s);
-            s.restartSchedulingPromise = scheduleRestart(userId, 2000);
+            s.restartSchedulingPromise = scheduleRestart(userId, 2000, 'nav_reload');
             s.restartSchedulingPromise.catch(err => console.error(JSON.stringify({ event: 'WA_RESTART_SCHEDULE_FAILED', userId, message: String(err?.message || err).slice(0, 300) })));
             return;
         }
@@ -228,7 +228,7 @@ async function handlePageNavigation(userId, s, url, frame) {
         tracker.log('NAV_RELOAD_DETECTED', `url="${url || ''}" tokenMatch=${Boolean(isSameDocToken)} hasStore=${docFacts.hasStore} socketConnected=${docFacts.socketConnected}`);
         s.isConnected = false;
         clearTimers(s);
-        s.restartSchedulingPromise = scheduleRestart(userId, 2000);
+        s.restartSchedulingPromise = scheduleRestart(userId, 2000, 'nav_reload');
         s.restartSchedulingPromise.catch(err => console.error(JSON.stringify({ event: 'WA_RESTART_SCHEDULE_FAILED', userId, message: String(err?.message || err).slice(0, 300) })));
     } finally {
         s.isVerifyingNavigation = false;
@@ -601,8 +601,11 @@ async function scheduleRestart(userId, baseDelayMs = 8000, failureClass = null) 
     // is applied before the cap so it cannot push a retry past the ceiling.
     // This prevents a WhatsApp-side outage from making sessions retry in
     // lockstep and hammer both WhatsApp and this server at the same instant.
-    const base = Math.max(baseDelayMs, 60000);
-    const backoff = Math.min(Math.round(base * Math.pow(2, s.crashCount - 1) * (0.75 + Math.random() * 0.5)), MAX_RESTART_DELAY_MS);
+    const isFastReload = failureClass === 'nav_reload' && s.crashCount === 1;
+    const base = isFastReload ? Math.max(1000, Math.min(baseDelayMs, 5000)) : Math.max(baseDelayMs, 60000);
+    const backoff = isFastReload
+        ? base
+        : Math.min(Math.round(base * Math.pow(2, s.crashCount - 1) * (0.75 + Math.random() * 0.5)), MAX_RESTART_DELAY_MS);
     const rateLimited = failureClass === 'upstream_rate_limited' || hasActiveUpstreamRateLimit(s);
     if (rateLimited) {
         s.upstreamRateLimitedUntil = Math.max(
