@@ -969,8 +969,8 @@ async function initWhatsAppClient(userId, options = {}) {
                     '--disable-gpu',
                     '--disable-extensions',
                     // ── Memory-saving flags for low-RAM servers ──────────────
-                    // Limit V8 heap to 256MB per renderer (default can be 512MB+)
-                    '--js-flags=--max-old-space-size=256',
+                    // Limit V8 heap to 512MB per renderer to avoid OOM tab reloads on active chats
+                    '--js-flags=--max-old-space-size=512',
                     // Disable features that use background RAM even when idle
                     '--disable-background-timer-throttling',
                     '--disable-backgrounding-occluded-windows',
