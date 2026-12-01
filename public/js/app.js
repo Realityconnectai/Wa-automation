@@ -4209,6 +4209,7 @@ function initSSE() {
 
     eventSource.onerror = function () {
         console.warn('SSE connection lost — browser will auto-reconnect.');
+        startStatusPolling();
     };
 
     // ── REST fallback: kick in if SSE hasn't delivered after 10s ──

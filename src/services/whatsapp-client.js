@@ -621,7 +621,7 @@ async function scheduleRestart(userId, baseDelayMs = 8000, failureClass = null) 
     const tracker = getLinkingTracker(userId);
     tracker.logTimer('restartTimer', 'armed', `${delay}ms class=${rateLimited ? 'upstream_rate_limited' : 'generic'}`);
 
-    broadcastSSE(userId, { type: 'disconnected' });
+    broadcastSSE(userId, { type: 'reconnecting', error: s.lastError || 'Reconnecting WhatsApp session…' });
     if (rateLimited) {
         broadcastSSE(userId, {
             type: 'rate_limited',
