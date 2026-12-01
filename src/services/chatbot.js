@@ -10,6 +10,21 @@ const { safeRegexTest } = require('../utils/validate');
 const { conversationQueue } = require('../utils/conversation-queue');
 const { tryBrochureDrop } = require('./brochure-drop');
 const { getLinkingTracker } = require('../utils/wa-linking-logger');
+const { normalizeInboundMessage, detectMessageSignals } = require('./chatbot-intelligence');
+
+const chatbotMetrics = {
+    inboundTotal: 0,
+    processedSuccess: 0,
+    deliveredSuccess: 0,
+    aiFailed: 0,
+    fallbackUsed: 0,
+    totalLatencyMs: 0,
+    avgLatencyMs: 0
+};
+
+function getChatbotMetrics() {
+    return { ...chatbotMetrics };
+}
 
 // ─── Anti-Ban Rate Limiting ─────────────────────────────────
 const userRateLimits = new Map();
@@ -58,11 +73,10 @@ function stopChatbotCleanup() {
 // sweeps; 100k entries is far past any legitimate volume for one server.
 const MAX_RATE_LIMIT_KEYS = 100000;
 
-// How much conversation history to load for AI context. The unbounded
-// version loaded the *entire* conversation on every inbound message just to
-// take the last 10 — so a customer with a 40k-message history caused 40k
-// rows to be materialised per message received, on the shared event loop.
-const AI_CONTEXT_MESSAGES = 10;
+// How much conversation history to load for AI context. Last 10 turns are
+// sent verbatim to Gemini; earlier turns (11..24) are compacted into a memory
+// summary by chatbot-intelligence.js.
+const AI_CONTEXT_MESSAGES = 24;
 
 function isRateLimited(userId, phone) {
     const key = `${userId}:${phone}`;
@@ -215,11 +229,14 @@ function processMessage(userId, arg2, arg3, arg4 = '', arg5 = null, arg6 = null)
 }
 
 async function _processMessageInternal(userId, phone, messageText, contactName = '', client = null, msg = null) {
-    messageText = messageText || '';
+    const startedAt = Date.now();
+    chatbotMetrics.inboundTotal++;
+    messageText = normalizeInboundMessage(messageText || '');
     phone = String(phone || '').replace(/@.*$/, '');
     const tracker = getLinkingTracker(userId);
-    console.log(`[STAGE:CHATBOT_START] [user ${userId}] ${maskPhone(phone)} (${messageText.length} chars)`);
-    tracker.onInboundStage('CHATBOT_START', `${maskPhone(phone)} (${messageText.length} chars)`);
+    const signals = detectMessageSignals(messageText);
+    console.log(`[STAGE:CHATBOT_START] [user ${userId}] ${maskPhone(phone)} (${messageText.length} chars, lang=${signals.language}, intents=${signals.intents.join(',')})`);
+    tracker.onInboundStage('CHATBOT_START', `${maskPhone(phone)} (${messageText.length} chars, lang=${signals.language}, intents=${signals.intents.join(',')})`);
 
     // Always log incoming message to database
     try {
@@ -364,10 +381,17 @@ async function _processMessageInternal(userId, phone, messageText, contactName =
             const aiResponse = await generateReply(userId, aiSystemPrompt, recentHistory, contactName, phone);
             await safeReply(client, phone, aiResponse, msg, userId);
             await logMessage(userId, { phone, contactName, direction: 'outgoing', body: aiResponse });
-            console.log(`[STAGE:AI_PERSONA_SENT] ✅ [user ${userId}] Auto-reply sent to ${maskPhone(phone)} via AI persona.`);
-            tracker.onInboundStage('AI_PERSONA_SENT', maskPhone(phone));
+            chatbotMetrics.processedSuccess++;
+            chatbotMetrics.deliveredSuccess++;
+            const latency = Date.now() - startedAt;
+            chatbotMetrics.totalLatencyMs += latency;
+            chatbotMetrics.avgLatencyMs = Math.round(chatbotMetrics.totalLatencyMs / chatbotMetrics.processedSuccess);
+            console.log(`[STAGE:AI_PERSONA_SENT] ✅ [user ${userId}] Auto-reply sent to ${maskPhone(phone)} via AI persona (${latency}ms).`);
+            tracker.onInboundStage('AI_PERSONA_SENT', `${maskPhone(phone)} (${latency}ms)`);
             return { replied: true, rule: 'ai_persona', response: aiResponse };
         } catch (aiErr) {
+            chatbotMetrics.aiFailed++;
+            chatbotMetrics.fallbackUsed++;
             console.warn(`[STAGE:AI_PERSONA_FAILED] ⚠️ [user ${userId}] AI Persona Mode failed (falling back to rules/default reply):`, aiErr.message?.split('\n')[0]);
             tracker.onInboundStage('AI_PERSONA_FAILED', aiErr.message?.split('\n')[0]);
         }
@@ -537,6 +561,7 @@ module.exports = {
     testMessage,
     ruleMatches,
     maskPhone,
+    getChatbotMetrics,
     __resetRateLimits,
     cleanupExpiredRateLimits,
     stopChatbotCleanup,

@@ -1043,16 +1043,25 @@ function resolveMediaType(msgType) {
 }
 
 const recentInboundMsgIds = new Map();
-function isDuplicateInboundMsg(msgId) {
+function resolveInboundMessageId(userId, msg) {
+    const directId = msg?.id?._serialized || msg?.id?.id || msg?._data?.id?._serialized || msg?._data?.id?.id;
+    if (directId) return String(directId);
+    const crypto = require('crypto');
+    const tsBucket = Math.floor((Number(msg?.timestamp) || Math.floor(Date.now() / 1000)) / 30);
+    const seed = `${userId}|${msg?.from || ''}|${msg?.type || ''}|${tsBucket}|${String(msg?.body || '').slice(0, 200)}`;
+    return `fb_${crypto.createHash('sha256').update(seed).digest('hex').slice(0, 16)}`;
+}
+function isDuplicateInboundMsg(msgId, userId = null) {
     if (!msgId) return false;
+    const key = userId ? `${userId}:${msgId}` : String(msgId);
     const now = Date.now();
     if (recentInboundMsgIds.size > 2000) {
         for (const [id, ts] of recentInboundMsgIds) {
             if (now - ts > 300000) recentInboundMsgIds.delete(id);
         }
     }
-    if (recentInboundMsgIds.has(msgId)) return true;
-    recentInboundMsgIds.set(msgId, now);
+    if (recentInboundMsgIds.has(key)) return true;
+    recentInboundMsgIds.set(key, now);
     return false;
 }
 
@@ -1431,7 +1440,7 @@ function attachHandlers(userId, s, client, gen) {
     client.on('message', async msg => {
         if (!isCurrent()) return;
         try {
-            const msgId = msg.id?._serialized || null;
+            const msgId = resolveInboundMessageId(userId, msg);
             const rawFrom = String(msg.from || '');
             const msgType = msg.type || (msg.hasMedia ? 'media' : 'text');
             const shape = getFromShape(rawFrom);
@@ -1463,7 +1472,7 @@ function attachHandlers(userId, s, client, gen) {
                 return;
             }
 
-            if (msgId && isDuplicateInboundMsg(msgId)) {
+            if (msgId && isDuplicateInboundMsg(msgId, userId)) {
                 console.log(`[STAGE:DROP_DUP] [user ${userId}] Dropping duplicate inbound message ${msgId}`);
                 tracker.onInboundStage('DROP_DUP', `id=${msgId}`);
                 return;
@@ -2310,6 +2319,8 @@ module.exports = {
     handlePageNavigation,
     scheduleCooldownRecovery,
     _clearRecentInboundMsgIdsForTesting: () => recentInboundMsgIds.clear(),
+    _resolveInboundMessageIdForTesting: resolveInboundMessageId,
+    _isDuplicateInboundMsgForTesting: isDuplicateInboundMsg,
     _scheduleRestartForTesting: scheduleRestart,
     _safeDestroyClientForTesting: safeDestroyClient,
     _recordUpstreamRateLimitForTesting: recordUpstreamRateLimit,

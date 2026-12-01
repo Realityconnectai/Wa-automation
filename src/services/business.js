@@ -34,7 +34,7 @@ function hasBusinessInfo(info) {
  * is line-oriented and is placed in the system instruction: a product name
  * containing a newline could otherwise forge a directive line.
  */
-async function getBusinessContext(userId) {
+async function getBusinessContext(userId, queryText = '') {
     const info = await getBusinessInfo(userId);
     if (!hasBusinessInfo(info)) return '';
 
@@ -49,8 +49,22 @@ async function getBusinessContext(userId) {
     if (info.offers)          lines.push(`Current offers/promotions: ${flat(info.offers)}`);
 
     if (info.products.length) {
+        let orderedProducts = info.products;
+        const queryTokens = String(queryText || '')
+            .toLowerCase()
+            .split(/[^a-z0-9\u0900-\u097F]+/)
+            .filter(t => t.length >= 2);
+        if (queryTokens.length && info.products.length > MAX_PRODUCTS_IN_CONTEXT) {
+            orderedProducts = [...info.products].sort((a, b) => {
+                const hayA = `${a.name || ''} ${a.category || ''} ${a.description || ''}`.toLowerCase();
+                const hayB = `${b.name || ''} ${b.category || ''} ${b.description || ''}`.toLowerCase();
+                const scoreA = queryTokens.reduce((s, t) => s + (hayA.includes(t) ? 1 : 0), 0);
+                const scoreB = queryTokens.reduce((s, t) => s + (hayB.includes(t) ? 1 : 0), 0);
+                return scoreB - scoreA;
+            });
+        }
         lines.push('Products / Services catalog:');
-        for (const p of info.products.slice(0, MAX_PRODUCTS_IN_CONTEXT)) {
+        for (const p of orderedProducts.slice(0, MAX_PRODUCTS_IN_CONTEXT)) {
             const bits = [flat(p.name)];
             if (p.price)       bits.push(`price: ${flat(p.price)}`);
             if (p.category)    bits.push(`category: ${flat(p.category)}`);
@@ -63,7 +77,7 @@ async function getBusinessContext(userId) {
         }
     }
 
-    // Include the AI-generated sales brief if the owner has run the analysis
+    // Include the AI-generated sales brief & FAQs if the owner has run the analysis
     const profileRaw = await getSetting(userId, 'business_ai_profile');
     if (profileRaw) {
         try {
@@ -71,6 +85,22 @@ async function getBusinessContext(userId) {
             if (profile && profile.profile_summary) lines.push(`Sales positioning: ${flat(profile.profile_summary)}`);
             if (profile && Array.isArray(profile.selling_points) && profile.selling_points.length) {
                 lines.push(`Key selling points: ${profile.selling_points.map(flat).join('; ')}`);
+            }
+            if (profile && Array.isArray(profile.faq) && profile.faq.length) {
+                lines.push('Frequently asked questions:');
+                for (const item of profile.faq.slice(0, 10)) {
+                    if (item && item.q && item.a) {
+                        lines.push(`  - Q: ${flat(item.q)} | A: ${flat(item.a)}`);
+                    }
+                }
+            }
+            if (profile && Array.isArray(profile.objection_handling) && profile.objection_handling.length) {
+                lines.push('Common objection guidance:');
+                for (const obj of profile.objection_handling.slice(0, 5)) {
+                    if (obj && obj.objection && obj.response) {
+                        lines.push(`  - ${flat(obj.objection)} -> ${flat(obj.response)}`);
+                    }
+                }
             }
         } catch (e) { /* ignore malformed stored profile */ }
     }
