@@ -140,30 +140,18 @@ function ruleMatches(rule, text) {
 async function safeReply(client, phone, responseText, msg = null, userId = null) {
     if (!responseText || !String(responseText).trim()) return;
 
-    // Show typing indicator (best-effort, capped at 500ms so it never stalls the reply)
+    // Trigger typing indicator non-blocking so we don't stall reply delivery on Puppeteer IPC
     if (msg && client && typeof msg.getChat === 'function') {
-        try {
-            await Promise.race([
-                (async () => {
-                    const chat = await msg.getChat();
-                    if (chat && typeof chat.sendStateTyping === 'function') {
-                        await chat.sendStateTyping();
-                    }
-                })(),
-                new Promise(resolve => setTimeout(resolve, 500))
-            ]);
-        } catch (e) {
-            // Typing state is cosmetic only — don't fail or stall the reply over it
-        }
+        msg.getChat()
+            .then(chat => chat && typeof chat.sendStateTyping === 'function' ? chat.sendStateTyping() : null)
+            .catch(() => {});
     }
 
-    // Minimal natural pacing delay (default 0–250ms; override via CHATBOT_REPLY_DELAY_MS)
+    // Minimal natural pacing delay (default 0ms for instant reply; override via CHATBOT_REPLY_DELAY_MS)
     const configuredDelay = process.env.CHATBOT_REPLY_DELAY_MS != null
         ? Math.max(0, parseInt(process.env.CHATBOT_REPLY_DELAY_MS, 10) || 0)
-        : null;
-    const delayMs = process.env.NODE_ENV === 'test'
-        ? 10
-        : (configuredDelay !== null ? configuredDelay : Math.floor(Math.random() * 250));
+        : 0;
+    const delayMs = process.env.NODE_ENV === 'test' ? 10 : configuredDelay;
     if (delayMs > 0) {
         await new Promise(resolve => setTimeout(resolve, delayMs));
     }
@@ -290,16 +278,32 @@ async function _processMessageInternal(userId, phone, messageText, contactName =
         return { replied: true, reason: 'opt_in' };
     }
 
-    // ── 0c. Compliance: If contact has opted out, suppress all automated replies ──
-    const optOutStatus = await getContactOptOutStatus(userId, phone);
+    // ── 0c–0f. Parallelize tenant/contact/settings checks to minimize pre-AI latency ──
+    const [
+        optOutStatus,
+        aiPaused,
+        overPlanLimit,
+        chatbotEnabled,
+        aiEnabled,
+        aiModeRaw,
+        brochureDropEnabled
+    ] = await Promise.all([
+        getContactOptOutStatus(userId, phone),
+        isConversationAiPaused(userId, phone),
+        isOverPlanLimit(userId),
+        getSetting(userId, 'chatbot_enabled'),
+        getSetting(userId, 'ai_enabled'),
+        getSetting(userId, 'ai_mode'),
+        getSetting(userId, 'brochure_drop_enabled')
+    ]);
+
     if (optOutStatus && optOutStatus.is_opted_out) {
         console.log(`[STAGE:OPTED_OUT_SUPPRESS] 🔇 [user ${userId}] Contact ${maskPhone(phone)} opted out; auto-reply suppressed.`);
         tracker.onInboundStage('OPTED_OUT_SUPPRESS', maskPhone(phone));
         return { replied: false, reason: 'contact_opted_out' };
     }
 
-    // ── 0d. Human Takeover / AI Pause Check ──
-    if (await isConversationAiPaused(userId, phone)) {
+    if (aiPaused) {
         console.log(`[STAGE:AI_PAUSED] 🧑 [user ${userId}] Human takeover active for ${maskPhone(phone)}: auto-reply paused.`);
         tracker.onInboundStage('AI_PAUSED', maskPhone(phone));
         return { replied: false, reason: 'human_takeover' };
@@ -327,25 +331,22 @@ async function _processMessageInternal(userId, phone, messageText, contactName =
         return { replied: false, reason: 'rate_limit' };
     }
 
-    if (await isOverPlanLimit(userId)) {
+    if (overPlanLimit) {
         console.log(`[STAGE:PLAN_LIMIT] ⚠️ Account ${userId} hit monthly message limit — skipping auto-reply.`);
         tracker.onInboundStage('PLAN_LIMIT');
         return { replied: false, reason: 'plan_limit_reached' };
     }
 
-    const chatbotEnabled = await getSetting(userId, 'chatbot_enabled');
     if (chatbotEnabled !== 'true') {
         console.log(`[STAGE:CHATBOT_DISABLED] [user ${userId}] Chatbot disabled for account.`);
         tracker.onInboundStage('CHATBOT_DISABLED');
         return { replied: false, reason: 'chatbot_disabled' };
     }
 
-    const aiEnabled = await getSetting(userId, 'ai_enabled');
-    const aiMode = (await getSetting(userId, 'ai_mode')) || 'ai_first';
+    const aiMode = aiModeRaw || 'ai_first';
 
     // ── 0. BROCHURE DROP (rule-based, no AI latency) ──
     // Runs BEFORE AI so real estate asset delivery is near-instant.
-    const brochureDropEnabled = await getSetting(userId, 'brochure_drop_enabled');
     if (brochureDropEnabled !== 'false') {
         try {
             const dropResult = await tryBrochureDrop(

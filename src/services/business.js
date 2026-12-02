@@ -8,15 +8,34 @@ const MAX_PRODUCTS_IN_CONTEXT = 40;
 
 // ─── Raw business info (what the owner typed in Settings) ───
 async function getBusinessInfo(userId) {
+    const [
+        name,
+        website,
+        industry,
+        description,
+        targetCustomers,
+        offers,
+        currency,
+        products
+    ] = await Promise.all([
+        getSetting(userId, 'business_name'),
+        getSetting(userId, 'business_website'),
+        getSetting(userId, 'business_industry'),
+        getSetting(userId, 'business_description'),
+        getSetting(userId, 'business_target_customers'),
+        getSetting(userId, 'business_offers'),
+        getSetting(userId, 'business_currency'),
+        getProducts(userId, true)
+    ]);
     return {
-        name:            (await getSetting(userId, 'business_name')) || '',
-        website:         (await getSetting(userId, 'business_website')) || '',
-        industry:        (await getSetting(userId, 'business_industry')) || '',
-        description:     (await getSetting(userId, 'business_description')) || '',
-        targetCustomers: (await getSetting(userId, 'business_target_customers')) || '',
-        offers:          (await getSetting(userId, 'business_offers')) || '',
-        currency:        (await getSetting(userId, 'business_currency')) || '₹',
-        products:        await getProducts(userId, true)
+        name:            name || '',
+        website:         website || '',
+        industry:        industry || '',
+        description:     description || '',
+        targetCustomers: targetCustomers || '',
+        offers:          offers || '',
+        currency:        currency || '₹',
+        products
     };
 }
 

@@ -155,9 +155,6 @@ function clampText(value, max) {
  * @returns {Promise<string>} the reply text
  */
 async function generateReply(userId, systemPrompt, conversationHistory, contactName = '', phone = '') {
-    const ownerName = (await getSetting(userId, 'owner_name')) || 'the account owner';
-    const businessName = (await getSetting(userId, 'business_name')) || '';
-
     const validHistory = (conversationHistory || [])
         .filter(m => m && typeof m.body === 'string' && m.body.trim() !== '');
     const latestIncoming = [...validHistory].reverse().find(m => m.direction === 'incoming');
@@ -165,30 +162,29 @@ async function generateReply(userId, systemPrompt, conversationHistory, contactN
     const signals = detectMessageSignals(latestUserText, validHistory);
     const conversationMemorySummary = buildConversationMemorySummary(validHistory, MAX_HISTORY_MESSAGES);
 
-    let businessContext = '';
-    try {
-        // Scoped to userId — this is what makes cross-tenant extraction
-        // impossible rather than merely discouraged.
-        businessContext = await getBusinessContext(userId, latestUserText);
-    } catch (e) {
-        console.warn('   ⚠️ Could not load business context (non-fatal):', e.message);
-    }
+    const [
+        ownerNameRaw,
+        businessNameRaw,
+        businessContext,
+        availSettings,
+        realEstateContext
+    ] = await Promise.all([
+        getSetting(userId, 'owner_name'),
+        getSetting(userId, 'business_name'),
+        getBusinessContext(userId, latestUserText).catch(e => {
+            console.warn('   ⚠️ Could not load business context (non-fatal):', e.message);
+            return '';
+        }),
+        getAvailabilitySettings(userId),
+        getRealEstateReplyContext(userId, phone).catch(e => {
+            console.warn('   ⚠️ Could not load real estate reply context (non-fatal):', e.message);
+            return '';
+        })
+    ]);
 
-    // A phone number is required to actually book anything against (the
-    // appointment needs someone to belong to), so the tool is only offered
-    // when the caller has one — chatbot.js always does; the /chatbot/test
-    // preview in the dashboard doesn't, and shouldn't try to book anything.
-    const availSettings = await getAvailabilitySettings(userId);
+    const ownerName = ownerNameRaw || 'the account owner';
+    const businessName = businessNameRaw || '';
     const bookingEnabled = !!phone && availSettings.bookingEnabled;
-
-    let realEstateContext = '';
-    try {
-        realEstateContext = await getRealEstateReplyContext(userId, phone);
-    } catch (e) {
-        // CRM enrichment is advisory. A temporary query failure must not
-        // prevent a normal, tenant-scoped chatbot reply.
-        console.warn('   ⚠️ Could not load real estate reply context (non-fatal):', e.message);
-    }
 
     const systemInstruction = buildSystemInstruction({
         systemPrompt, ownerName, businessName, businessContext, contactName, phone, bookingEnabled, realEstateContext, signals, conversationMemorySummary
@@ -258,8 +254,10 @@ async function generateReply(userId, systemPrompt, conversationHistory, contactN
  * tenant's stock.
  */
 async function getRealEstateReplyContext(userId, phone) {
-    const deal = phone ? await getCrmDealByPhone(userId, phone) : null;
-    const projects = typeof getProjects === 'function' ? await getProjects(userId, { activeOnly: true }) : [];
+    const [deal, projects] = await Promise.all([
+        phone ? getCrmDealByPhone(userId, phone) : Promise.resolve(null),
+        typeof getProjects === 'function' ? getProjects(userId, { activeOnly: true }) : Promise.resolve([])
+    ]);
 
     const missing = [];
     if (deal) {
