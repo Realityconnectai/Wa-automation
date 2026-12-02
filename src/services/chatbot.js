@@ -350,7 +350,8 @@ async function _processMessageInternal(userId, phone, messageText, contactName =
     if (brochureDropEnabled !== 'false') {
         try {
             const dropResult = await tryBrochureDrop(
-                userId, phone, contactName, messageText, client, msg, Date.now()
+                userId, phone, contactName, messageText, client, msg, Date.now(),
+                { allowFallbackReplies: !(aiEnabled === 'true' && aiMode === 'ai_first') }
             );
             // If already sent recently within dedupe cooldown, do NOT treat as replied.
             // Fall through so the sender's follow-up question still gets an AI or rules reply!

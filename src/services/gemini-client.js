@@ -63,7 +63,7 @@ function getModelsList(preferredModel = null) {
     return list;
 }
 
-const GEMINI_TIMEOUT_MS = parseInt(process.env.GEMINI_TIMEOUT_MS, 10) || 30000;
+const GEMINI_TIMEOUT_MS = parseInt(process.env.GEMINI_TIMEOUT_MS, 10) || 15000;
 const MAX_RETRIES = 2;
 const BASE_RETRY_DELAY_MS = 1000;
 
@@ -236,9 +236,9 @@ async function callGeminiWithRetry(userId, requestFn, label = 'Gemini call') {
                     throw e;
                 }
 
-                // If a model is overloaded (503 UNAVAILABLE / high demand), move immediately
-                // to the next fallback model instead of burning 30s retrying the same one.
-                if (/\b503\b|UNAVAILABLE|high demand/i.test(String(err?.message || err))) {
+                // If a model is overloaded (503 UNAVAILABLE / high demand) or timed out, move
+                // immediately to the next fallback model instead of burning the 85s queue budget.
+                if (/\b503\b|UNAVAILABLE|high demand|timed out|timeout/i.test(String(err?.message || err))) {
                     break;
                 }
 

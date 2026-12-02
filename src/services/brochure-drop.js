@@ -129,13 +129,14 @@ async function matchProjects(userId, text, phone = null) {
     if (named.length === 1) return { matched: named, reason: 'name_match' };
     if (named.length > 1) return { matched: named, reason: 'ambiguous_name' };
 
-    // 2. If phone is provided and no direct match in current text, check recent conversation history (newest first)
+    // 2. If phone is provided and no direct match in current text, check recent INCOMING customer messages (newest first)
     if (phone) {
         try {
             const history = await getConversation(userId, phone, { limit: 5 });
             if (history && history.length) {
                 const reversed = [...history].reverse();
                 for (const msg of reversed) {
+                    if (msg.direction === 'outgoing') continue;
                     const msgText = (msg.body || '').toLowerCase();
                     const contextMatches = projects.filter(p => projectReferences(p).some(ref => matchesReference(msgText, ref)));
                     if (contextMatches.length === 1) {
@@ -194,7 +195,8 @@ function projectReferences(project) {
  *   { handled: true,  action, projectName, elapsedMs } — message was handled
  *   { handled: false, reason }                          — message not triggered
  */
-async function tryBrochureDrop(userId, phone, contactName, text, client, msg, inboundReceivedAt) {
+async function tryBrochureDrop(userId, phone, contactName, text, client, msg, inboundReceivedAt, options = {}) {
+    const { allowFallbackReplies = true } = options || {};
     // 0a. Check per-tenant brochure-drop enable/disable setting
     const enabled = await getSetting(userId, 'brochure_drop_enabled');
     if (enabled === 'false') {
@@ -208,15 +210,18 @@ async function tryBrochureDrop(userId, phone, contactName, text, client, msg, in
     }
 
     // 1. Match tenant-scoped project references before rejecting a message.
-    // Project names, locations, and stored portal/RERA listing identifiers are themselves
-    // valid triggers; generic real-estate keywords still use hasTrigger().
+    // Direct project names/locations/listing IDs in the current message are valid triggers;
+    // conversation-history context only resolves WHICH project when the current message has a trigger.
     const { matched, reason } = await matchProjects(userId, text, phone);
     const triggered = await hasTrigger(userId, text);
-    const hasProjectReference = reason === 'name_match' || reason === 'context_match' || reason === 'ambiguous_name' || reason === 'ambiguous_context';
+    const hasProjectReference = reason === 'name_match' || reason === 'ambiguous_name';
     if (!triggered && !hasProjectReference) return { handled: false, reason: 'no_trigger' };
 
-    // 2. Ambiguous — ask clarification, send nothing
+    // 2. Ambiguous — ask clarification only if AI-first isn't handling conversation
     if (matched.length !== 1) {
+        if (!allowFallbackReplies) {
+            return { handled: false, reason: 'ambiguous_ai_fallthrough' };
+        }
         const projects = await getProjects(userId, { activeOnly: true });
         let clarification;
         if (!projects.length) {
@@ -252,7 +257,10 @@ async function tryBrochureDrop(userId, phone, contactName, text, client, msg, in
     const walkthroughs = assets.filter(a => a.asset_type === 'walkthrough');
 
     if (!brochures.length && !walkthroughs.length) {
-        // No assets — graceful reply
+        if (!allowFallbackReplies) {
+            return { handled: false, reason: 'no_assets_ai_fallthrough', projectName: project.name };
+        }
+        // No assets — graceful reply (rules-only mode)
         const reply = `Hi${contactName ? ' ' + contactName : ''}! Thanks for your interest in *${project.name}*. 🏡\nOur team will send you detailed brochure shortly. Please stay tuned!`;
         await _sendReply(userId, phone, contactName, reply, client, msg);
         await logBrochureDropEvent(userId, { projectId: project.id, phone, contactName, action: 'no_assets_reply' });
