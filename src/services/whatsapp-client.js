@@ -1248,7 +1248,18 @@ function attachHandlers(userId, s, client, gen) {
                     console.log(`⏱️ [user ${userId}] QR code scan timed out after 3 minutes — stopping idle Chrome.`);
                     clearTimers(s);
                     s.currentQR = null;
+                    s.userDisconnected = true;
+                    s.connectionState = 'DISCONNECTED';
                     await safeDestroyClient(s);
+                    // Mark disconnected and clean up unlinked auth profile so unscanned QR sessions
+                    // do not auto-launch Chrome on every future server restart.
+                    try {
+                        await setSetting(userId, 'wa_user_disconnected', 'true');
+                    } catch (_) { }
+                    const authDir = authDataPath(userId);
+                    try {
+                        if (fs.existsSync(authDir)) fs.rmSync(authDir, { recursive: true, force: true });
+                    } catch (_) { }
                     broadcastSSE(userId, { type: 'error', data: 'QR code timed out. Click Connect when ready to scan.' });
                 }
             }, 180000);
