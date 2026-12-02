@@ -1,16 +1,16 @@
 const { Client, LocalAuth } = require('whatsapp-web.js');
 const qrcode = require('qrcode');
-const fs     = require('fs');
-const path   = require('path');
+const fs = require('fs');
+const path = require('path');
 const { AUTH_ROOT, CACHE_ROOT } = require('../config/paths');
 const { processMessage } = require('./chatbot');
 const { logMessage, updateMessageAckStatus, getSetting, setSetting } = require('./database');
 const { getLinkingTracker, InstrumentedLocalAuth, getFromShape } = require('../utils/wa-linking-logger');
 
 let wwebjsVersion = 'unknown';
-try { wwebjsVersion = require('whatsapp-web.js/package.json').version; } catch (_) {}
+try { wwebjsVersion = require('whatsapp-web.js/package.json').version; } catch (_) { }
 let puppeteerVersion = 'unknown';
-try { puppeteerVersion = require('puppeteer/package.json').version; } catch (_) {}
+try { puppeteerVersion = require('puppeteer/package.json').version; } catch (_) { }
 
 // ─── WhatsApp Web version pin (issue #201988 workaround) ────────
 // WA Web builds >= 1055852612 redirect unauthenticated sessions to /login/
@@ -18,8 +18,8 @@ try { puppeteerVersion = require('puppeteer/package.json').version; } catch (_) 
 // We pin to a known-good build cached locally so we never silently fall
 // back to the live build. Remove when upstream ships a fix.
 const WA_WEB_VERSION = process.env.WA_WEB_VERSION || '2.3000.1055837054-alpha';
-const WA_CACHE_DIR   = path.join(__dirname, '../../assets/wa-web-cache');
-const WA_CACHE_FILE  = path.join(WA_CACHE_DIR, `${WA_WEB_VERSION}.html`);
+const WA_CACHE_DIR = path.join(__dirname, '../../assets/wa-web-cache');
+const WA_CACHE_FILE = path.join(WA_CACHE_DIR, `${WA_WEB_VERSION}.html`);
 (function checkWaCacheFile() {
     if (!fs.existsSync(WA_CACHE_FILE)) {
         throw new Error(
@@ -98,22 +98,101 @@ function countActiveSessions() {
  * route parameter in some call paths. Every caller happens to be internal
  * today; this makes it safe regardless of who calls it next.
  */
+const LIFECYCLE_STATES = Object.freeze({
+    UNINITIALIZED: 'UNINITIALIZED',
+    INITIALIZING: 'INITIALIZING',
+    QR_REQUIRED: 'QR_REQUIRED',
+    AUTHENTICATING: 'AUTHENTICATING',
+    AUTHENTICATED: 'AUTHENTICATED',
+    SYNCING: 'SYNCING',
+    READY: 'READY',
+    DEGRADED: 'DEGRADED',
+    RECOVERING: 'RECOVERING',
+    AUTH_REQUIRED: 'AUTH_REQUIRED',
+    LOGGED_OUT: 'LOGGED_OUT',
+    STOPPED: 'STOPPED',
+    ERROR: 'ERROR'
+});
+
+function transitionState(userId, s, nextState, trigger, extra = {}) {
+    if (!s) return;
+    const prevState = s.connectionState || LIFECYCLE_STATES.UNINITIALIZED;
+    s.connectionState = nextState;
+    const tracker = userId ? getLinkingTracker(userId) : null;
+    if (tracker && prevState !== nextState) {
+        tracker.log('STATE_TRANSITION', `from=${prevState} to=${nextState} trigger=${trigger}`);
+    }
+    if (process.env.NODE_ENV !== 'test' && prevState !== nextState) {
+        console.log(JSON.stringify({
+            event: 'WA_LIFECYCLE_TRANSITION',
+            timestamp: new Date().toISOString(),
+            userId: Number(userId),
+            clientGen: s.gen,
+            prevState,
+            currentState: nextState,
+            trigger,
+            browserPid: s.browserPid || null,
+            ...extra
+        }));
+    }
+}
+
+function logBrowserRestart({ userId, gen, initiatedBy, fn, reason, browserHealthy, nonDestructiveAttempted, authPreserved = true }) {
+    console.warn(JSON.stringify({
+        event: 'WA_BROWSER_RESTART_SCHEDULED',
+        timestamp: new Date().toISOString(),
+        userId: Number(userId),
+        clientGen: gen,
+        initiatedBy,
+        fn,
+        reason,
+        browserHealthy: Boolean(browserHealthy),
+        nonDestructiveAttempted: Boolean(nonDestructiveAttempted),
+        authPreserved: Boolean(authPreserved)
+    }));
+}
+
+async function inspectPageHealth(page) {
+    let evalTimeoutHandle = null;
+    try {
+        return await Promise.race([
+            page.evaluate(() => ({
+                docToken: window.__rcDocToken || null,
+                timeOrigin: window.performance?.timeOrigin || 0,
+                readyState: document.readyState,
+                hasStore: Boolean(window.Store && (window.Store.AppState || window.Store.Chat)),
+                hasWWebJS: typeof window.WWebJS !== 'undefined',
+                socketConnected: window.require?.('WAWebSocketModel')?.Socket?.state === 'CONNECTED'
+            })),
+            new Promise((_, rej) => {
+                evalTimeoutHandle = setTimeout(() => rej(new Error('nav eval timeout')), 3000);
+            })
+        ]);
+    } finally {
+        if (evalTimeoutHandle) clearTimeout(evalTimeoutHandle);
+    }
+}
+
 /**
  * Detects post-ready WhatsApp Web reloads and distinguishes benign SPA navigations.
  *
- * WhatsApp Web occasionally reloads its page (~5-6m after initial linking).
- * Upstream whatsapp-web.js inject() aborts on reloaded pages due to its
- * _hasSyncedHandled guard, leaving the client in a "zombie CONNECTED" state
- * where no Store listeners or LoadUtils exist on the reloaded DOM.
- *
- * However, normal SPA history changes (pushState/replaceState) emit framenavigated
- * on the same document while the execution context and WebSocket connection remain
- * fully healthy. We perform bounded verification against document identity tokens
- * and connection health before deciding whether a clean restart is required.
+ * Level 1 (Observe): Verify whether navigation is a benign SPA pushState/replaceState
+ * or a genuine document reload, ignoring child-frame navigations.
+ * Level 2 (Supported in-place recovery): On a genuine reload, allow whatsapp-web.js's
+ * patched framenavigated -> inject() to re-inject on the existing healthy browser
+ * instead of immediately destroying Chrome.
+ * Level 3/4 (Controlled restart): Only restart Chrome if the page is closed or
+ * fails to recover within the grace window.
  */
 async function handlePageNavigation(userId, s, url, frame) {
     if (!s || s.destroyed || s.userDisconnected || s.restartTimer || !s.isConnected) {
         return;
+    }
+    // Ignore child iframe navigations
+    if (frame && s.client?.pupPage && typeof s.client.pupPage.mainFrame === 'function') {
+        try {
+            if (frame !== s.client.pupPage.mainFrame()) return;
+        } catch (_) { }
     }
     // If navigation URL is logout page, let disconnected/logout handler take it
     if (url && (url.includes('post_logout=1') || url.includes('/logout'))) {
@@ -140,45 +219,36 @@ async function handlePageNavigation(userId, s, url, frame) {
             }
             if (!s.client || !s.client.pupPage || s.client.pupPage.isClosed()) {
                 console.warn(`⚠️ [user ${userId}] WhatsApp page closed during navigation — scheduling restart.`);
-                tracker.log('NAV_CONFIRMED_FAILURE', `url="${url || ''}" reason="page_closed"`);
                 s.isConnected = false;
+                transitionState(userId, s, LIFECYCLE_STATES.DEGRADED, 'nav_page_closed');
+                tracker.log('NAV_CONFIRMED_FAILURE', `url="${url || ''}" reason="page_closed"`);
                 clearTimers(s);
+                logBrowserRestart({
+                    userId,
+                    gen: currentGen,
+                    initiatedBy: 'handlePageNavigation',
+                    fn: 'scheduleRestart',
+                    reason: 'page_closed_during_navigation',
+                    browserHealthy: false,
+                    nonDestructiveAttempted: false,
+                    authPreserved: true
+                });
                 s.restartSchedulingPromise = scheduleRestart(userId, 2000, 'nav_reload');
                 s.restartSchedulingPromise.catch(err => console.error(JSON.stringify({ event: 'WA_RESTART_SCHEDULE_FAILED', userId, message: String(err?.message || err).slice(0, 300) })));
                 return;
             }
 
-            let evalTimeoutHandle = null;
             try {
-                docFacts = await Promise.race([
-                    s.client.pupPage.evaluate(() => {
-                        return {
-                            docToken: window.__rcDocToken || null,
-                            timeOrigin: window.performance?.timeOrigin || 0,
-                            readyState: document.readyState,
-                            hasStore: Boolean(window.Store && (window.Store.AppState || window.Store.Chat)),
-                            socketConnected: window.require?.('WAWebSocketModel')?.Socket?.state === 'CONNECTED'
-                        };
-                    }),
-                    new Promise((_, rej) => {
-                        evalTimeoutHandle = setTimeout(() => rej(new Error('nav eval timeout')), 3000);
-                    })
-                ]);
+                docFacts = await inspectPageHealth(s.client.pupPage);
                 lastErr = null;
                 break;
             } catch (evalErr) {
                 lastErr = evalErr;
                 const msg = evalErr.message || '';
-                if (msg.includes('Execution context') || msg.includes('nav eval timeout')) {
-                    await new Promise(r => setTimeout(r, 600));
-                    continue;
-                }
                 if (msg.includes('Target closed') || msg.includes('Session closed')) {
                     break;
                 }
                 await new Promise(r => setTimeout(r, 600));
-            } finally {
-                if (evalTimeoutHandle) clearTimeout(evalTimeoutHandle);
             }
         }
 
@@ -188,9 +258,20 @@ async function handlePageNavigation(userId, s, url, frame) {
 
         if (!docFacts) {
             console.warn(`⚠️ [user ${userId}] WhatsApp navigation verification failed (${lastErr?.message}) — scheduling restart.`);
-            tracker.log('NAV_CONFIRMED_FAILURE', `url="${url || ''}" error="${(lastErr?.message || 'eval_failed').slice(0, 150)}"`);
             s.isConnected = false;
+            transitionState(userId, s, LIFECYCLE_STATES.DEGRADED, 'nav_eval_failed');
+            tracker.log('NAV_CONFIRMED_FAILURE', `url="${url || ''}" error="${(lastErr?.message || 'eval_failed').slice(0, 150)}"`);
             clearTimers(s);
+            logBrowserRestart({
+                userId,
+                gen: currentGen,
+                initiatedBy: 'handlePageNavigation',
+                fn: 'scheduleRestart',
+                reason: lastErr?.message || 'nav_eval_failed',
+                browserHealthy: false,
+                nonDestructiveAttempted: true,
+                authPreserved: true
+            });
             s.restartSchedulingPromise = scheduleRestart(userId, 2000, 'nav_reload');
             s.restartSchedulingPromise.catch(err => console.error(JSON.stringify({ event: 'WA_RESTART_SCHEDULE_FAILED', userId, message: String(err?.message || err).slice(0, 300) })));
             return;
@@ -223,14 +304,83 @@ async function handlePageNavigation(userId, s, url, frame) {
             return;
         }
 
-        // Genuine document reload or replacement detected
+        // Genuine document reload detected: Level 2 non-destructive in-place recovery
+        const recoveryWaitMs = process.env.NODE_ENV === 'test'
+            ? (Number(process.env.WA_NAV_RECOVERY_WAIT_MS) || 0)
+            : (Number(process.env.WA_NAV_RECOVERY_WAIT_MS) || 25000);
+
+        if (recoveryWaitMs > 0) {
+            s.isConnected = false;
+            s.isRecoveringNavigation = true;
+            transitionState(userId, s, LIFECYCLE_STATES.RECOVERING, 'nav_reload_in_place');
+            tracker.log('NAV_RELOAD_RECOVERY_WAIT', `url="${url || ''}" waitMs=${recoveryWaitMs}`);
+            broadcastSSE(userId, { type: 'reconnecting', error: 'WhatsApp Web reloaded; recovering session…' });
+
+            const deadline = Date.now() + recoveryWaitMs;
+            let nudgeAttempted = false;
+            while (Date.now() < deadline) {
+                await new Promise(r => setTimeout(r, 2000));
+                if (!s || s.destroyed || s.userDisconnected || s.restartTimer || s.gen !== currentGen) {
+                    return;
+                }
+                if (s.isConnected) {
+                    s.isRecoveringNavigation = false;
+                    tracker.log('NAV_IN_PLACE_RECOVERED', 'via=ready_event');
+                    return;
+                }
+                if (!s.client || !s.client.pupPage || s.client.pupPage.isClosed()) {
+                    break;
+                }
+                try {
+                    const facts = await inspectPageHealth(s.client.pupPage);
+                    if (facts.socketConnected && facts.hasWWebJS && facts.hasStore) {
+                        s.docToken = facts.docToken || s.docToken;
+                        s.docTimeOrigin = facts.timeOrigin || s.docTimeOrigin;
+                        s.isConnected = true;
+                        s.isRecoveringNavigation = false;
+                        s.crashCount = 0;
+                        s.lastError = null;
+                        transitionState(userId, s, LIFECYCLE_STATES.READY, 'nav_in_place_recovered');
+                        tracker.log('NAV_IN_PLACE_RECOVERED', 'via=page_health_poll');
+                        broadcastSSE(userId, { type: 'ready', phone: s.client.info?.wid?.user || 'unknown' });
+                        return;
+                    }
+                    if (!nudgeAttempted && facts.socketConnected && !facts.hasWWebJS && (Date.now() + 10000 >= deadline)) {
+                        nudgeAttempted = true;
+                        tracker.log('NAV_RECOVERY_NUDGE_INJECT');
+                        try {
+                            if (typeof s.client._runSafeInject === 'function') {
+                                await s.client._runSafeInject(1);
+                            } else if (typeof s.client.inject === 'function') {
+                                await s.client.inject();
+                            }
+                        } catch (_) { }
+                    }
+                } catch (_) { }
+            }
+            s.isRecoveringNavigation = false;
+        }
+
+        // Genuine document reload failed to recover in-place -> Level 3/4 controlled restart
         console.warn(`🔄 [user ${userId}] WhatsApp Web genuine document reload detected (tokenMatch=${Boolean(isSameDocToken)}, hasStore=${docFacts.hasStore}) — scheduling clean restart.`);
-        tracker.log('NAV_RELOAD_DETECTED', `url="${url || ''}" tokenMatch=${Boolean(isSameDocToken)} hasStore=${docFacts.hasStore} socketConnected=${docFacts.socketConnected}`);
         s.isConnected = false;
+        transitionState(userId, s, LIFECYCLE_STATES.DEGRADED, 'nav_reload_unrecovered');
+        tracker.log('NAV_RELOAD_DETECTED', `url="${url || ''}" tokenMatch=${Boolean(isSameDocToken)} hasStore=${docFacts.hasStore} socketConnected=${docFacts.socketConnected}`);
         clearTimers(s);
+        logBrowserRestart({
+            userId,
+            gen: currentGen,
+            initiatedBy: 'handlePageNavigation',
+            fn: 'scheduleRestart',
+            reason: 'nav_reload_unrecovered',
+            browserHealthy: Boolean(s.client?.pupPage && !s.client.pupPage.isClosed()),
+            nonDestructiveAttempted: recoveryWaitMs > 0,
+            authPreserved: true
+        });
         s.restartSchedulingPromise = scheduleRestart(userId, 2000, 'nav_reload');
         s.restartSchedulingPromise.catch(err => console.error(JSON.stringify({ event: 'WA_RESTART_SCHEDULE_FAILED', userId, message: String(err?.message || err).slice(0, 300) })));
     } finally {
+        s.isRecoveringNavigation = false;
         s.isVerifyingNavigation = false;
     }
 }
@@ -284,7 +434,11 @@ function newSessionState() {
         docToken: null,
         docTimeOrigin: null,
         isVerifyingNavigation: false,
+        isRecoveringNavigation: false,
         isCheckingKeepAlive: false,
+        syncStartedAt: null,
+        lastSyncProgressPercent: null,
+        lastSyncProgressAt: null,
         upstreamRateLimitedAt: null,
         upstreamRetryAfterMs: 0,
         upstreamRateLimitedUntil: 0,
@@ -342,9 +496,9 @@ function clearStaleLocks(userId) {
                         } else if (st.isDirectory()) {
                             cleanRecursive(p);
                         }
-                    } catch (_) {}
+                    } catch (_) { }
                 }
-            } catch (_) {}
+            } catch (_) { }
         };
         cleanRecursive(authDir);
     } catch (e) {
@@ -391,14 +545,14 @@ function removeSseClient(s, client) {
 // ─── Timers ───────────────────────────────────────────────────
 function clearTimers(s) {
     const tracker = s?.userId ? getLinkingTracker(s.userId) : null;
-    if (s.keepAliveTimer)   { clearInterval(s.keepAliveTimer);  s.keepAliveTimer   = null; tracker?.logTimer('keepAlive', 'cleared'); }
-    if (s.watchdogTimer)    { clearInterval(s.watchdogTimer);   s.watchdogTimer    = null; tracker?.logTimer('watchdog', 'cleared'); }
-    if (s.restartTimer)     { clearTimeout(s.restartTimer);     s.restartTimer     = null; tracker?.logTimer('restartTimer', 'cleared'); }
+    if (s.keepAliveTimer) { clearInterval(s.keepAliveTimer); s.keepAliveTimer = null; tracker?.logTimer('keepAlive', 'cleared'); }
+    if (s.watchdogTimer) { clearInterval(s.watchdogTimer); s.watchdogTimer = null; tracker?.logTimer('watchdog', 'cleared'); }
+    if (s.restartTimer) { clearTimeout(s.restartTimer); s.restartTimer = null; tracker?.logTimer('restartTimer', 'cleared'); }
     if (s.hibernationTimer) { clearTimeout(s.hibernationTimer); s.hibernationTimer = null; tracker?.logTimer('hibernation', 'cleared'); }
-    if (s.initWatchdog)     { clearTimeout(s.initWatchdog);     s.initWatchdog     = null; tracker?.logTimer('initWatchdog', 'cleared'); }
-    if (s.syncWatchdog)     { clearTimeout(s.syncWatchdog);     s.syncWatchdog     = null; tracker?.logTimer('syncWatchdog', 'cleared'); }
+    if (s.initWatchdog) { clearTimeout(s.initWatchdog); s.initWatchdog = null; tracker?.logTimer('initWatchdog', 'cleared'); }
+    if (s.syncWatchdog) { clearTimeout(s.syncWatchdog); s.syncWatchdog = null; tracker?.logTimer('syncWatchdog', 'cleared'); }
     if (s.cooldownRecoveryTimer) { clearTimeout(s.cooldownRecoveryTimer); s.cooldownRecoveryTimer = null; tracker?.logTimer('cooldownRecoveryTimer', 'cleared'); }
-    if (s.qrTimeout)        { clearTimeout(s.qrTimeout);        s.qrTimeout        = null; tracker?.logTimer('qrTimeout', 'cleared'); }
+    if (s.qrTimeout) { clearTimeout(s.qrTimeout); s.qrTimeout = null; tracker?.logTimer('qrTimeout', 'cleared'); }
 }
 
 // ─── Session Hibernation ──────────────────────────────────────
@@ -427,9 +581,9 @@ function armHibernationTimer(userId) {
         s.isHibernated = true;
         clearTimers(s);
         await safeDestroyClient(s);
-        s.isConnected    = false;
+        s.isConnected = false;
         s.isInitializing = false;
-        s.currentQR      = null;
+        s.currentQR = null;
         // Do NOT set s.destroyed or s.userDisconnected — auth stays on disk
         // and initWhatsAppClient() will revive the session on next open.
         console.log(`💤 [user ${userId}] Hibernated. Auth saved; will resume on next activity.`);
@@ -450,7 +604,7 @@ async function safeDestroyClient(s) {
         if (!pid && c.pupBrowser?.process) {
             pid = c.pupBrowser.process()?.pid;
         }
-    } catch (_) {}
+    } catch (_) { }
     s.browserPid = null;
 
     // Detach listeners before destroying to prevent teardown events from triggering restarts
@@ -470,9 +624,9 @@ async function safeDestroyClient(s) {
         console.warn('⚠️ client.destroy() warning (non-fatal):', e.message?.split('\n')[0]);
         try {
             if (c.pupBrowser && typeof c.pupBrowser.close === 'function') {
-                await c.pupBrowser.close().catch(() => {});
+                await c.pupBrowser.close().catch(() => { });
             }
-        } catch (_) {}
+        } catch (_) { }
     } finally {
         if (destroyTimeout !== undefined) clearTimeout(destroyTimeout);
     }
@@ -558,7 +712,7 @@ function persistReliabilityState(userId, s, reason, { allowDestroyed = false } =
     const version = ++s.reliabilityWriteVersion;
     const crashCount = s.crashCount;
     const rateLimitedUntil = s.upstreamRateLimitedUntil > Date.now() ? s.upstreamRateLimitedUntil : 0;
-    s.reliabilityWriteChain = s.reliabilityWriteChain.catch(() => {}).then(async () => {
+    s.reliabilityWriteChain = s.reliabilityWriteChain.catch(() => { }).then(async () => {
         if (version !== s.reliabilityWriteVersion || (s.destroyed && !allowDestroyed)) return false;
         try {
             await setSetting(userId, 'wa_crash_count', String(crashCount));
@@ -585,7 +739,7 @@ async function scheduleRestart(userId, baseDelayMs = 8000, failureClass = null) 
         return;
     }
     clearTimers(s);
-    s.isConnected    = false;
+    s.isConnected = false;
     s.isInitializing = false;
 
     s.crashCount++;
@@ -706,7 +860,7 @@ async function processInitQueue() {
             if (client.pupBrowser?.process()?.pid) {
                 s.browserPid = client.pupBrowser.process().pid;
             }
-        } catch (_) {}
+        } catch (_) { }
     } catch (err) {
         if (s.gen !== gen) return;
         const msg = err && err.message ? err.message : String(err);
@@ -729,7 +883,7 @@ async function processInitQueue() {
         if (initializeTimeout !== undefined) clearTimeout(initializeTimeout);
         isInitializingAnyClient = false;
         // Wait 3 seconds before allowing the next client to initialize.
-        setTimeout(processInitQueue, 3000); 
+        setTimeout(processInitQueue, 3000);
     }
 }
 
@@ -1032,13 +1186,13 @@ async function initWhatsAppClient(userId, options = {}) {
  */
 function resolveMediaType(msgType) {
     switch (String(msgType || '').toLowerCase()) {
-        case 'image':     return 'image';
-        case 'video':     return 'video';
+        case 'image': return 'image';
+        case 'video': return 'video';
         case 'audio':
-        case 'ptt':       return 'audio';   // ptt = push-to-talk (voice note)
-        case 'document':  return 'document';
-        case 'sticker':   return 'sticker';
-        default:          return 'media';
+        case 'ptt': return 'audio';   // ptt = push-to-talk (voice note)
+        case 'document': return 'document';
+        case 'sticker': return 'sticker';
+        default: return 'media';
     }
 }
 
@@ -1115,6 +1269,93 @@ function attachHandlers(userId, s, client, gen) {
         }
     });
 
+    // Progress-aware sync monitor: distinguishes slow hydration from genuine deadlocks.
+    // Never kills Chrome simply because 45s elapsed after 99% while Socket is healthy.
+    function armSyncMonitor(triggerLabel) {
+        if (s.syncWatchdog) {
+            clearTimeout(s.syncWatchdog);
+            s.syncWatchdog = null;
+        }
+        if (s.isConnected || s.userDisconnected || s.destroyed || !isCurrent()) return;
+        const now = Date.now();
+        if (!s.syncStartedAt) s.syncStartedAt = now;
+        if (!s.lastSyncProgressAt) s.lastSyncProgressAt = now;
+
+        const CHECK_INTERVAL_MS = 15000;
+        const MAX_SYNC_STALL_MS = 120000;
+        const MAX_TOTAL_SYNC_MS = 180000;
+        let nudgeInjectAttempted = false;
+
+        const scheduleNextCheck = () => {
+            if (!isCurrent() || s.isConnected || s.userDisconnected || s.destroyed) return;
+            s.syncWatchdog = setTimeout(async () => {
+                if (!isCurrent()) return;
+                s.syncWatchdog = null;
+                if (s.isConnected || s.currentQR || s.userDisconnected || s.destroyed) return;
+
+                const page = client.pupPage;
+                if (!page || page.isClosed()) {
+                    tracker.logTimer('syncWatchdog', 'fired', 'page_closed');
+                    s.isInitializing = false;
+                    s.lastError = 'WhatsApp browser page closed during sync; reconnecting automatically.';
+                    transitionState(userId, s, LIFECYCLE_STATES.DEGRADED, 'sync_page_closed');
+                    logBrowserRestart({
+                        userId, gen, initiatedBy: 'syncMonitor', fn: 'scheduleRestart',
+                        reason: 'page_closed_during_sync', browserHealthy: false,
+                        nonDestructiveAttempted: false, authPreserved: true
+                    });
+                    await safeDestroyClient(s);
+                    broadcastSSE(userId, { type: 'reconnecting', error: s.lastError });
+                    await scheduleRestart(userId, 3000, 'nav_reload');
+                    return;
+                }
+
+                // Level 2 check: if Socket is already CONNECTED but WWebJS isn't injected (99% stall),
+                // nudge injection directly instead of destroying Chrome.
+                try {
+                    const health = await inspectPageHealth(page);
+                    if (health.socketConnected && !health.hasWWebJS && !nudgeInjectAttempted) {
+                        nudgeInjectAttempted = true;
+                        tracker.log('SYNC_STALL_NUDGE_INJECT', `trigger=${triggerLabel}`);
+                        try {
+                            if (typeof client._runSafeInject === 'function') {
+                                await client._runSafeInject(2);
+                            } else if (typeof client.inject === 'function') {
+                                await client.inject();
+                            }
+                        } catch (_) { }
+                        if (s.isConnected) return;
+                    }
+                } catch (_) { }
+
+                const elapsedTotal = Date.now() - (s.syncStartedAt || Date.now());
+                const elapsedStall = Date.now() - (s.lastSyncProgressAt || Date.now());
+                if (elapsedStall >= MAX_SYNC_STALL_MS || elapsedTotal >= MAX_TOTAL_SYNC_MS) {
+                    tracker.logTimer('syncWatchdog', 'fired', `stallMs=${elapsedStall} totalMs=${elapsedTotal}`);
+                    console.warn(`🐕 [user ${userId}] Sync monitor: stalled for ${Math.round(elapsedStall / 1000)}s (total ${Math.round(elapsedTotal / 1000)}s) — restarting session.`);
+                    s.isInitializing = false;
+                    s.lastError = 'WhatsApp sync stalled; reconnecting automatically.';
+                    transitionState(userId, s, LIFECYCLE_STATES.DEGRADED, 'sync_stalled_timeout');
+                    logBrowserRestart({
+                        userId, gen, initiatedBy: 'syncMonitor', fn: 'scheduleRestart',
+                        reason: `sync_stalled_${Math.round(elapsedStall / 1000)}s`, browserHealthy: true,
+                        nonDestructiveAttempted: nudgeInjectAttempted, authPreserved: true
+                    });
+                    await safeDestroyClient(s);
+                    broadcastSSE(userId, { type: 'reconnecting', error: s.lastError });
+                    await scheduleRestart(userId, 5000, 'nav_reload');
+                    return;
+                }
+
+                scheduleNextCheck();
+            }, CHECK_INTERVAL_MS);
+            s.syncWatchdog.unref?.();
+        };
+
+        tracker.logTimer('syncWatchdog', 'armed', `progress-aware (${triggerLabel})`);
+        scheduleNextCheck();
+    }
+
     // ── Loading Screen & State Tracking ─────────────────────
     client.on('loading_screen', (percent, message) => {
         if (!isCurrent()) return;
@@ -1130,26 +1371,16 @@ function attachHandlers(userId, s, client, gen) {
             s.initWatchdog = null;
             tracker.logTimer('initWatchdog', 'cleared', 'loading_screen sync started');
         }
-        if (s.syncWatchdog) {
-            clearTimeout(s.syncWatchdog);
-            s.syncWatchdog = null;
-        }
         if (!s.isConnected && !s.userDisconnected && !s.destroyed) {
-            s.connectionState = 'AUTHENTICATING';
-            s.syncWatchdog = setTimeout(async () => {
-                if (!isCurrent()) return;
-                s.syncWatchdog = null;
-                tracker.logTimer('syncWatchdog', 'fired');
-                if (!s.isConnected && !s.currentQR && !s.userDisconnected && !s.destroyed) {
-                    console.warn(`🐕 [user ${userId}] Sync watchdog: loading_screen stalled for 45s — restarting session.`);
-                    s.isInitializing = false;
-                    s.lastError = 'WhatsApp sync stalled; reconnecting automatically.';
-                    await safeDestroyClient(s);
-                    broadcastSSE(userId, { type: 'reconnecting', error: s.lastError });
-                    await scheduleRestart(userId, 3000, 'nav_reload');
-                }
-            }, 45000);
-            s.syncWatchdog.unref?.();
+            const pctNum = Number(percent);
+            if (!Number.isNaN(pctNum) && s.lastSyncProgressPercent !== pctNum) {
+                s.lastSyncProgressPercent = pctNum;
+                s.lastSyncProgressAt = Date.now();
+            }
+            transitionState(userId, s, pctNum > 0 ? LIFECYCLE_STATES.SYNCING : LIFECYCLE_STATES.AUTHENTICATING, 'loading_screen');
+            if (!s.syncWatchdog) {
+                armSyncMonitor('loading_screen');
+            }
         }
         broadcastSSE(userId, { type: 'loading_screen', percent, message: message || 'syncing' });
     });
@@ -1191,27 +1422,12 @@ function attachHandlers(userId, s, client, gen) {
         tracker.log('AUTHENTICATED');
         s.currentQR = null;
         s.isInitializing = false;
-        s.connectionState = 'AUTHENTICATED';
+        s.lastSyncProgressAt = Date.now();
+        transitionState(userId, s, LIFECYCLE_STATES.AUTHENTICATED, 'authenticated');
         if (s.qrTimeout) { clearTimeout(s.qrTimeout); s.qrTimeout = null; tracker.logTimer('qrTimeout', 'cleared'); }
-        if (s.syncWatchdog) { clearTimeout(s.syncWatchdog); s.syncWatchdog = null; tracker.logTimer('syncWatchdog', 'cleared'); }
-        // Give post-auth chat store hydration a fresh 95s window before sync watchdog fires
         if (s.initWatchdog) { clearTimeout(s.initWatchdog); s.initWatchdog = null; tracker.logTimer('initWatchdog', 'cleared'); }
-        if (!s.isConnected && !s.userDisconnected) {
-            tracker.logTimer('initWatchdog', 'armed', '95s (post-auth)');
-            s.initWatchdog = setTimeout(async () => {
-                if (!isCurrent()) return;
-                s.initWatchdog = null;
-                tracker.logTimer('initWatchdog', 'fired');
-                if (!s.isConnected && !s.currentQR && !s.userDisconnected) {
-                    console.warn(`🐕 [user ${userId}] Post-auth watchdog: client did not reach ready in 95s — restarting session.`);
-                    s.isInitializing = false;
-                    s.lastError = 'WhatsApp sync timed out; reconnecting automatically.';
-                    await safeDestroyClient(s);
-                    broadcastSSE(userId, { type: 'reconnecting', error: s.lastError });
-                    await scheduleRestart(userId, 5000);
-                }
-            }, 95000);
-            s.initWatchdog.unref?.();
+        if (!s.isConnected && !s.userDisconnected && !s.syncWatchdog) {
+            armSyncMonitor('post_auth');
         }
         broadcastSSE(userId, { type: 'authenticated' });
     });
@@ -1222,18 +1438,22 @@ function attachHandlers(userId, s, client, gen) {
         if (s.isConnected) return;
         console.log(`✅ [user ${userId}] WhatsApp Client is READY!`);
         tracker.onReady(client.info?.wid?.user || 'unknown');
-        s.isConnected    = true;
-        s.connectionState = 'CONNECTED';
+        s.isConnected = true;
+        s.isRecoveringNavigation = false;
+        s.syncStartedAt = null;
+        s.lastSyncProgressPercent = null;
+        s.lastSyncProgressAt = null;
+        transitionState(userId, s, LIFECYCLE_STATES.READY, 'ready');
         s.lastConnectedAt = Date.now();
         s.lastDisconnectReason = null;
         s.isInitializing = false;
-        s.isHibernated   = false;
-        s.currentQR      = null;
-        s.crashCount     = 0;
+        s.isHibernated = false;
+        s.currentQR = null;
+        s.crashCount = 0;
         s.upstreamRateLimitedAt = null;
         s.upstreamRetryAfterMs = 0;
         s.upstreamRateLimitedUntil = 0;
-        s.lastError      = null;
+        s.lastError = null;
         s.lastActivityAt = Date.now();
         s.transientKeepAliveFailures = 0;
         s.nonConnectedCount = 0;
@@ -1250,7 +1470,7 @@ function attachHandlers(userId, s, client, gen) {
             if (client.pupBrowser?.process()?.pid) {
                 s.browserPid = client.pupBrowser.process().pid;
             }
-        } catch (_) {}
+        } catch (_) { }
 
         try {
             if (client.pupPage && !client.pupPage.isClosed()) {
@@ -1266,11 +1486,11 @@ function attachHandlers(userId, s, client, gen) {
                 s.docToken = docFacts.token;
                 s.docTimeOrigin = docFacts.timeOrigin;
             }
-        } catch (_) {}
+        } catch (_) { }
 
         try {
             broadcastSSE(userId, { type: 'ready', phone: client.info?.wid?.user || 'unknown' });
-        } catch (e) {}
+        } catch (e) { }
 
         clearTimers(s);
 
@@ -1351,9 +1571,9 @@ function attachHandlers(userId, s, client, gen) {
         if (!isCurrent()) return;
         console.error(`❌ [user ${userId}] WhatsApp Auth failure:`, msg);
         tracker.log('AUTH_FAILURE', `msg="${msg}"`);
-        s.isConnected    = false;
+        s.isConnected = false;
         s.isInitializing = false;
-        s.currentQR      = null;
+        s.currentQR = null;
         s.connectionState = 'AUTH_FAILURE';
         s.lastDisconnectedAt = Date.now();
         s.lastDisconnectReason = String(msg || 'auth_failure');
@@ -1363,7 +1583,7 @@ function attachHandlers(userId, s, client, gen) {
         const authDir = authDataPath(userId);
         try {
             if (fs.existsSync(authDir)) fs.rmSync(authDir, { recursive: true, force: true });
-        } catch (_) {}
+        } catch (_) { }
         await safeDestroyClient(s);
         broadcastSSE(userId, { type: 'error', data: s.lastError });
     });
@@ -1373,9 +1593,9 @@ function attachHandlers(userId, s, client, gen) {
         if (!isCurrent()) return;
         console.log(`❌ [user ${userId}] WhatsApp disconnected:`, reason);
         tracker.log('DISCONNECTED', `reason="${reason}"`);
-        s.isConnected    = false;
+        s.isConnected = false;
         s.isInitializing = false;
-        s.currentQR      = null;
+        s.currentQR = null;
         s.lastDisconnectedAt = Date.now();
         s.lastDisconnectReason = String(reason || 'transient');
         clearTimers(s);
@@ -1393,7 +1613,7 @@ function attachHandlers(userId, s, client, gen) {
             const authDir = authDataPath(userId);
             try {
                 if (fs.existsSync(authDir)) fs.rmSync(authDir, { recursive: true, force: true });
-            } catch (_) {}
+            } catch (_) { }
             await safeDestroyClient(s);
             broadcastSSE(userId, { type: 'logged_out', reason: 'LOGOUT', error: s.lastError });
         } else {
@@ -1433,7 +1653,7 @@ function attachHandlers(userId, s, client, gen) {
                 maskedFrom: maskPhone(rawFrom),
                 stage: 'received'
             });
-        } catch (_) {}
+        } catch (_) { }
     });
 
     // ── Incoming message ─────────────────────────────────────
@@ -1519,11 +1739,11 @@ function attachHandlers(userId, s, client, gen) {
                     // Derive a safe description from message metadata only.
                     // Never download the file here — that would block the
                     // event loop for large files and is unnecessary for logging.
-                    const mimeType   = String(msg.mimetype || msg.type || 'unknown').slice(0, 100);
-                    const fileName   = String(msg.filename || '').slice(0, 200);
-                    const caption    = String(msg.body || msg.caption || '').slice(0, 500);
-                    const mediaType  = resolveMediaType(msg.type);
-                    const bodyText   = caption ||
+                    const mimeType = String(msg.mimetype || msg.type || 'unknown').slice(0, 100);
+                    const fileName = String(msg.filename || '').slice(0, 200);
+                    const caption = String(msg.body || msg.caption || '').slice(0, 500);
+                    const mediaType = resolveMediaType(msg.type);
+                    const bodyText = caption ||
                         (fileName ? `[${mediaType}: ${fileName}]` : `[${mediaType}]`);
 
                     try {
@@ -1561,7 +1781,7 @@ function attachHandlers(userId, s, client, gen) {
                     try {
                         const { scheduleAutoAnalysis } = require('./lead-analyzer');
                         scheduleAutoAnalysis(userId, phone);
-                    } catch (_) {}
+                    } catch (_) { }
                 }
                 // Pure empty-body non-media messages (e.g. location, contact
                 // cards) are silently skipped — no meaningful body to store.
@@ -1693,7 +1913,7 @@ async function destroyAllClients() {
     await Promise.all(ids.map(id => destroyClientForUser(id, {
         wipeAuth: false,
         markUserDisconnected: false
-    }).catch(() => {})));
+    }).catch(() => { })));
     return ids.length;
 }
 
@@ -1748,9 +1968,9 @@ function addSSEClient(userId, req, res) {
         });
     }
 
-    res.setHeader('Content-Type',  'text/event-stream');
+    res.setHeader('Content-Type', 'text/event-stream');
     res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
-    res.setHeader('Connection',    'keep-alive');
+    res.setHeader('Connection', 'keep-alive');
     // Tells nginx/Caddy not to buffer, without which events arrive in batches
     // (or not at all) behind a reverse proxy.
     res.setHeader('X-Accel-Buffering', 'no');
@@ -1788,21 +2008,21 @@ function addSSEClient(userId, req, res) {
         }
     }
 
-client.heartbeat = setInterval(() => {
-          // Rate-limit heartbeats: max 180 per connection (1 hour at 20s intervals)
-          // Prevents a malicious/buggy client from holding the connection forever.
-          if (++client.hbSent > 180) {
-              removeSseClient(s, client);
-              return;
-          }
-          try {
-              res.write(': heartbeat\n\n');
-          } catch (e) {
-              removeSseClient(s, client);
-          }
-      }, 20000);
-      client.heartbeat.unref?.();
-      client.hbSent = 0;
+    client.heartbeat = setInterval(() => {
+        // Rate-limit heartbeats: max 180 per connection (1 hour at 20s intervals)
+        // Prevents a malicious/buggy client from holding the connection forever.
+        if (++client.hbSent > 180) {
+            removeSseClient(s, client);
+            return;
+        }
+        try {
+            res.write(': heartbeat\n\n');
+        } catch (e) {
+            removeSseClient(s, client);
+        }
+    }, 20000);
+    client.heartbeat.unref?.();
+    client.hbSent = 0;
 
     // Both events matter: 'close' covers a normal disconnect, 'error' covers a
     // reset connection. Missing either leaks the timer and the array entry —
@@ -1910,9 +2130,9 @@ function getStatus(userId) {
         state = 'connected';
     } else if (s.currentQR) {
         state = 'qr_ready';
-    } else if (s.restartTimer) {
+    } else if (s.restartTimer || s.isRecoveringNavigation) {
         state = 'reconnecting';
-    } else if (s.isInitializing) {
+    } else if (s.isInitializing || s.connectionState === 'AUTHENTICATING' || s.connectionState === 'AUTHENTICATED' || s.connectionState === 'SYNCING') {
         state = 'connecting';
     } else if (s.connectionState === 'LOGGED_OUT') {
         state = 'logged_out';
@@ -1925,6 +2145,7 @@ function getStatus(userId) {
     let connectionState = s.connectionState || 'DISCONNECTED';
     if (isEffectivelyConnected) connectionState = 'CONNECTED';
     else if (s.currentQR) connectionState = 'QR_REQUIRED';
+    else if (s.isRecoveringNavigation) connectionState = 'RECOVERING';
     else if (s.restartTimer) connectionState = 'RECONNECTING';
     else if (s.isInitializing) connectionState = 'INITIALIZING';
 
@@ -2128,7 +2349,7 @@ async function resolveDestinationChatId(client, phone) {
         if (numberId && numberId._serialized) {
             return numberId._serialized;
         }
-    } catch (_) {}
+    } catch (_) { }
 
     // 2. 10-digit national number (e.g. India prefix 91)
     if (digits.length === 10) {
@@ -2137,7 +2358,7 @@ async function resolveDestinationChatId(client, phone) {
             if (numberIdWith91 && numberIdWith91._serialized) {
                 return numberIdWith91._serialized;
             }
-        } catch (_) {}
+        } catch (_) { }
     }
 
     // 3. Leading zero 11-digit number
@@ -2147,7 +2368,7 @@ async function resolveDestinationChatId(client, phone) {
             if (numberIdWith91 && numberIdWith91._serialized) {
                 return numberIdWith91._serialized;
             }
-        } catch (_) {}
+        } catch (_) { }
     }
 
     // 4. Multi-device LID resolution (14-15 digits, e.g. 227105572937810)
@@ -2177,7 +2398,7 @@ async function resolveDestinationChatId(client, phone) {
                     return lidChat.id._serialized;
                 }
             }
-        } catch (_) {}
+        } catch (_) { }
     }
 
     // 5. Existing chat check
@@ -2188,7 +2409,7 @@ async function resolveDestinationChatId(client, phone) {
                 return chat.id._serialized;
             }
         }
-    } catch (_) {}
+    } catch (_) { }
 
     // Fallback: If 10 digits or 12 digits (+91...) and not found on WA, reject with clean descriptive error
     if (digits.length === 10) {

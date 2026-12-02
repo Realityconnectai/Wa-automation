@@ -71,6 +71,8 @@ describe('patch-wwebjs.js', () => {
         expect(content).toMatch(/window\.require\?\..*WAWebSocketModel.*\?\.Socket\?\.hasSynced/);
         expect(content).toMatch(/window\.require\?\.\('WAWebSocketModel'\)\?\.Socket/);
         expect(content).toContain('Network.setBypassServiceWorker');
+        expect(content).toContain('this._runSafeInject = runSafeInject');
+        expect(content).toContain('this._hasSyncedHandled = false;');
     });
 
     test('running the patch a second time is idempotent (same file content)', () => {

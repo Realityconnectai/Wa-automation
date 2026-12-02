@@ -371,7 +371,9 @@ async function _processMessageInternal(userId, phone, messageText, contactName =
     }
 
     // ── 1. AI-FIRST PERSONA MODE ──────
+    let aiAttempted = false;
     if (aiEnabled === 'true' && aiMode === 'ai_first') {
+        aiAttempted = true;
         const aiSystemPrompt = await getSetting(userId, 'ai_system_prompt');
         const recentHistory = await getConversation(userId, phone, { limit: AI_CONTEXT_MESSAGES });
 
@@ -392,8 +394,9 @@ async function _processMessageInternal(userId, phone, messageText, contactName =
         } catch (aiErr) {
             chatbotMetrics.aiFailed++;
             chatbotMetrics.fallbackUsed++;
-            console.warn(`[STAGE:AI_PERSONA_FAILED] ⚠️ [user ${userId}] AI Persona Mode failed (falling back to rules/default reply):`, aiErr.message?.split('\n')[0]);
-            tracker.onInboundStage('AI_PERSONA_FAILED', aiErr.message?.split('\n')[0]);
+            const errCode = aiErr?.code || 'AI_ERROR';
+            console.warn(`[STAGE:AI_PERSONA_FAILED] ⚠️ [user ${userId}] AI Persona Mode failed (${errCode}, falling back to rules/default reply):`, aiErr.message?.split('\n')[0]);
+            tracker.onInboundStage('AI_PERSONA_FAILED', `${errCode}: ${aiErr.message?.split('\n')[0] || 'unknown'}`);
         }
     }
 
@@ -436,8 +439,8 @@ async function _processMessageInternal(userId, phone, messageText, contactName =
         };
     }
 
-    // ── 4. AI Fallback (rules_first mode, nothing matched) ──
-    if (aiEnabled === 'true') {
+    // ── 4. AI Fallback (rules_first mode, nothing matched, AI not already attempted) ──
+    if (aiEnabled === 'true' && !aiAttempted) {
         const aiSystemPrompt = await getSetting(userId, 'ai_system_prompt');
         const recentHistory = await getConversation(userId, phone, { limit: AI_CONTEXT_MESSAGES });
 

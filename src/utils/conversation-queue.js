@@ -15,7 +15,7 @@
  */
 
 const MAX_QUEUE_PER_CHAT = 20; // Max pending messages queued for a single chat
-const DEFAULT_TASK_TIMEOUT_MS = 45000;
+const DEFAULT_TASK_TIMEOUT_MS = 85000; // Must exceed Gemini fallback window, stay under 90s outer guard
 
 class ConversationQueue {
     constructor() {

@@ -168,6 +168,83 @@ function patchClientJs() {
         fs.writeFileSync(clientFile, clientContent, 'utf8');
         console.log('✔ Successfully guarded Socket?.on in Client.js.');
     }
+
+    // Patch 6: Navigation-aware inject() + _hasSyncedHandled reset on main-frame navigation.
+    // Root cause:
+    //   1. When web.whatsapp.com reloads (~5m after linking or during post-auth redirect),
+    //      Client.js's framenavigated listener calls await this.inject() without filtering
+    //      child frames, without resetting this._hasSyncedHandled, and without serializing
+    //      concurrent inject() calls or catching transient Execution context errors.
+    //   2. Initial await this.inject() after page.goto() can throw Execution context was
+    //      destroyed if WhatsApp Web performs a bootstrap redirect immediately after 'load'.
+    const navTargetLF = `        await this.inject();
+
+        this.pupPage.on('framenavigated', async (frame) => {
+            if (frame.url().includes('post_logout=1') || this.lastLoggedOut) {
+                this.emit(Events.DISCONNECTED, 'LOGOUT');
+                await this.authStrategy.logout();
+                await this.authStrategy.beforeBrowserInitialized();
+                await this.authStrategy.afterBrowserInitialized();
+                this.lastLoggedOut = false;
+            }
+            await this.inject();
+        });`;
+    const navTargetCRLF = navTargetLF.replace(/\n/g, '\r\n');
+    const navReplacementLF = `        const runSafeInject = async (maxAttempts = 3) => {
+            const myGen = (this._injectGen = (this._injectGen || 0) + 1);
+            for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+                if (this._injectGen !== myGen) return;
+                try {
+                    await this.inject();
+                    return;
+                } catch (err) {
+                    const msg = String(err && err.message ? err.message : err);
+                    const isTransientNav = /Execution context was destroyed|Cannot find context|frame was detached|detached Frame|navigation/i.test(msg);
+                    if (isTransientNav && attempt < maxAttempts && this.pupPage && !this.pupPage.isClosed()) {
+                        await new Promise(r => setTimeout(r, 1200));
+                        continue;
+                    }
+                    throw err;
+                }
+            }
+        };
+        this._runSafeInject = runSafeInject;
+
+        await runSafeInject(3);
+
+        this.pupPage.on('framenavigated', async (frame) => {
+            try {
+                if (this.pupPage && typeof this.pupPage.mainFrame === 'function' && frame !== this.pupPage.mainFrame()) {
+                    return;
+                }
+                this._hasSyncedHandled = false;
+                if (frame.url().includes('post_logout=1') || this.lastLoggedOut) {
+                    this.emit(Events.DISCONNECTED, 'LOGOUT');
+                    await this.authStrategy.logout();
+                    await this.authStrategy.beforeBrowserInitialized();
+                    await this.authStrategy.afterBrowserInitialized();
+                    this.lastLoggedOut = false;
+                }
+                await runSafeInject(3);
+            } catch (err) {
+                const msg = String(err && err.message ? err.message : err);
+                if (!/Execution context was destroyed|Target closed|Session closed|Cannot find context|detached/i.test(msg)) {
+                    console.error('[wwebjs] framenavigated reinject error:', msg);
+                }
+            }
+        });`;
+
+    if (!clientContent.includes('this._runSafeInject = runSafeInject')) {
+        if (clientContent.includes(navTargetLF)) {
+            clientContent = clientContent.replace(navTargetLF, navReplacementLF);
+            fs.writeFileSync(clientFile, clientContent, 'utf8');
+            console.log('✔ Successfully applied navigation-aware inject() & _hasSyncedHandled reset patch to Client.js.');
+        } else if (clientContent.includes(navTargetCRLF)) {
+            clientContent = clientContent.replace(navTargetCRLF, navReplacementLF.replace(/\n/g, '\r\n'));
+            fs.writeFileSync(clientFile, clientContent, 'utf8');
+            console.log('✔ Successfully applied navigation-aware inject() & _hasSyncedHandled reset patch to Client.js.');
+        }
+    }
 }
 
 if (require.main === module) {
